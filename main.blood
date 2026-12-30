@@ -1,0 +1,127 @@
+namespace tide
+
+pub const DOCK: u32 = 1
+pub const ZOOM: u32 = 2
+pub const DOTS: u32 = 4
+pub const BAR: u32 = 8
+pub const CLOCK: u32 = 16
+pub const ACTIVE: u32 = 32
+pub const OVERVIEW: u32 = 64
+pub const LIVE: u32 = 128
+pub const LABELS: u32 = 256
+pub const MOTION: u32 = 512
+pub const STAGE: u32 = 1024
+pub const LIGHT: u32 = 2048
+pub const LARGE: u32 = 4096
+pub const COMPACT: u32 = 8192
+pub const CLEAR: u32 = 16384
+pub const PAUSE: u32 = 32768
+pub const ALL: u32 = PAUSE - 1
+pub const DEFAULTS: u32 = (STAGE - 1) | COMPACT | CLEAR
+
+pub fn options() -> Vec<str> {
+    ["Dock", "Magnify on hover", "Running indicators", "Menu bar", "Clock",
+     "Active window title", "Window overview", "Live overview previews",
+     "Overview titles", "Overview animation", "Recent window strip",
+     "Light appearance", "Large icons", "Hide in full screen", "Avoid active window", "Pause Tide"]
+}
+
+pub fn enabled(bits: u32, flag: u32) -> bool {
+    (bits & PAUSE) == 0 && (bits & flag) != 0
+}
+
+pub fn overlaps(a: Rect, b: Rect) -> bool {
+    a.l < b.r && a.r > b.l && a.t < b.b && a.b > b.t
+}
+
+// Use the application suffix when a title contains a document name.
+pub fn initials(title: str) -> str {
+    let pieces = title.split(" - ")
+    let name = pieces[pieces.len() - 1].trim()
+    if name.len() == 0 { return "?" }
+    let end = name.floor_char_boundary(std.num.min(name.len(), 4))
+    let i: u64 = 1
+    while i < end && !name.is_char_boundary(i) { i += 1 }
+    name[0..i].clone()
+}
+
+pub fn decode(text: str) -> u32 {
+    let n = std.num.parse_u64(text.trim()) ?? DEFAULTS.to_u64()
+    if n > (ALL + PAUSE).to_u64() { return DEFAULTS }
+    n.to_u32()
+}
+
+@repr(C)
+@derive(Copy, Eq)
+pub struct Rect {
+    l: i32 = 0
+    t: i32 = 0
+    r: i32 = 0
+    b: i32 = 0
+}
+
+pub fn Rect.width(a: Rect) -> i32 { a.r - a.l }
+pub fn Rect.height(a: Rect) -> i32 { a.b - a.t }
+
+pub fn Rect.hit(a: Rect, x: i32, y: i32) -> bool {
+    x >= a.l && x < a.r && y >= a.t && y < a.b
+}
+
+pub fn box_at(x: i32, y: i32, w: i32, h: i32) -> Rect {
+    Rect { l: x, t: y, r: x + w, b: y + h }
+}
+
+// Pick the arrangement with the largest 16:10 preview. Center the short last row.
+pub fn grid(w: i32, h: i32, count: i32, gap: i32) -> Vec<Rect> {
+    let result: Vec<Rect> = []
+    if count <= 0 || count > 256 || w < 1 || h < 1 { return result }
+    let cols: i32 = 1
+    let best: i32 = -1
+    for k in 1..=count {
+        let rows = (count + k - 1) / k
+        let score = std.num.min(w / k * 10, h / rows * 16)
+        if score > best {
+            best = score
+            cols = k
+        }
+    }
+    let rows = (count + cols - 1) / cols
+    let cw = w / cols
+    let ch = h / rows
+    let pad = std.num.min(gap, std.num.min(cw, ch) / 6)
+    for i in 0..count {
+        let row = i / cols
+        let n = std.num.min(cols, count - row * cols)
+        let x = (w - n * cw) / 2 + (i % cols) * cw
+        result.push(box_at(x + pad, row * ch + pad, cw - pad * 2, ch - pad * 2))
+    }
+    result
+}
+
+pub fn fit(area: Rect, w: i32, h: i32) -> Rect {
+    if w <= 0 || h <= 0 { return area }
+    let aw = area.width().to_i64()
+    let ah = area.height().to_i64()
+    let tw = std.num.max(1, std.num.min(aw, ah * w.to_i64() / h.to_i64())).to_i32()
+    let th = std.num.max(1, std.num.min(ah, aw * h.to_i64() / w.to_i64())).to_i32()
+    box_at(area.l + (area.width() - tw) / 2, area.t + (area.height() - th) / 2, tw, th)
+}
+
+// Ease out from the center of the card. Both axes share one time base.
+pub fn reveal(a: Rect, elapsed: u64) -> Rect {
+    if elapsed >= 200 { return a }
+    let k = (200 - elapsed).to_i64()
+    let dx = (a.width().to_i64() * k * k * k / 64000000).to_i32()
+    let dy = (a.height().to_i64() * k * k * k / 64000000).to_i32()
+    Rect { l: a.l + dx, t: a.t + dy, r: a.r - dx, b: a.b - dy }
+}
+
+pub fn main() -> u8 {
+    if std.os.target() is .Windows {
+        provide { Win, std.sys.Host } { return desktop() }
+    }
+    provide { std.sys.Host } {
+        std.sys.Stdio.write_out("Tide · Windows desktop required.\n") ?? ()
+    }
+    0
+}

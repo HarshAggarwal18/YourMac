@@ -1,0 +1,62 @@
+namespace tide
+
+test "all switches are independent and pause is reversible" {
+    let names = options()
+    let bit: u32 = 1
+    for _ in 0..names.len() {
+        let off = ALL ^ bit
+        assert !enabled(off, bit)
+        assert !enabled(ALL | PAUSE, bit)
+        assert decode("$off") == off
+        assert (off ^ bit) == ALL
+        bit *= 2
+    }
+    assert bit == PAUSE * 2
+    assert decode("65536") == DEFAULTS
+    assert decode("broken") == DEFAULTS
+    assert decode("0") == 0
+}
+
+test "overview cards fit and never overlap even in portrait" {
+    for w in [720i32, 1366i32, 3840i32] {
+        for count in [1i32, 2i32, 9i32, 25i32, 50i32, 100i32, 256i32] {
+            let cards = grid(w, 950, count, 12)
+            assert cards.len() == count.to_u64()
+            for i in 0..cards.len() {
+                let a = cards[i]
+                assert a.l >= 0 && a.t >= 0 && a.r <= w && a.b <= 950
+                assert a.width() > 0 && a.height() > 0
+                for j in 0..i {
+                    let b = cards[j]
+                    assert a.r <= b.l || b.r <= a.l || a.b <= b.t || b.b <= a.t
+                }
+            }
+        }
+    }
+    assert grid(800, 600, 0, 4).len() == 0
+}
+
+test "previews preserve aspect and settle without overshoot" {
+    let a = fit(box_at(0, 0, 800, 600), 1920, 1080)
+    assert a == box_at(0, 75, 800, 450)
+    for t in 0u64..200 {
+        assert reveal(a, t).width() <= reveal(a, t + 1).width()
+    }
+    assert reveal(a, 200) == a
+    assert !a.hit(800, 75)
+    assert a.hit(0, 75)
+}
+
+test "title fallback keeps the first whole character of the application" {
+    assert initials("Untitled - Notepad") == "N"
+    assert initials("文件") == "文"
+    assert initials("🪐") == "🪐"
+    assert initials("") == "?"
+}
+
+test "a window touching a panel edge does not obscure it" {
+    let panel = box_at(0, 0, 1920, 40)
+    assert !overlaps(panel, box_at(0, 40, 600, 400))
+    assert overlaps(panel, box_at(-100, 39, 300, 300))
+    assert !overlaps(panel, box_at(-600, 0, 600, 400))
+}
