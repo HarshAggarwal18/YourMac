@@ -1,0 +1,115 @@
+namespace tide
+
+// Keep fallback cards legible without making a single app fill an entire
+// display with an empty background. Live previews use the native aspect ratio.
+priv fn card_bounds(cell: Rect, live: bool, unit: i32) -> Rect {
+    if live { return cell }
+    let width = std.num.min(cell.width(),32*unit)
+    let height = std.num.min(cell.height(),width*5/8)
+    box_at(cell.l+(cell.width()-width)/2,cell.t+(cell.height()-height)/2,width,height)
+}
+
+priv fn source_bounds(work: Rect, hwnd: u64, dest: Rect) -> Rect needs { Win } {
+    let a = Rect {}
+    if Win.minimized(hwnd) == 0 && Win.bounds(hwnd,mut a) != 0 && overlaps(work,a) &&
+        a.width() > 1 && a.height() > 1 && a.width() <= 2*work.width() && a.height() <= 2*work.height() {
+        return box_at(a.l-work.l,a.t-work.t,a.width(),a.height())
+    }
+    box_at((dest.l+dest.r)/2-20,work.height()-35,40,24)
+}
+
+priv fn presentation(s: Session, i: u64) -> Rect {
+    tween(s.origins[i],s.cells[i],smooth(s.phase))
+}
+
+priv fn paint_view(s: Session) needs { Win } {
+    let dc = s.view.dc
+    let st = s.style
+    let u = st.unit
+    let old = Win.select(dc,st.font)
+    let bg = if enabled(s.bits,LIGHT) { 0xe3d9d3 } else { 0x211914 }
+    fill(dc,box_at(0,0,s.work.width(),s.work.height()),bg)
+    let title = if s.apps.len() == 0 { "No open windows" } else { "Windows    ${s.apps.len()}" }
+    let y = blend_i(-3*u,0,smooth(s.phase))
+    label(dc,box_at(2*u,y,18*u,4*u),title,st.fg,0)
+    if s.work.width() > 48*u {
+        label(dc,box_at(s.work.width()-42*u,y,40*u,4*u),"Tab   Cycle       Enter   Open       Esc   Done",st.fg,2)
+    }
+    let t = smooth(s.phase)
+    for offset in 0..s.cells.len() {
+        let i = s.cells.len()-1-offset
+        let a = presentation(s,i)
+        let live = s.thumbs[i] != 0
+        let show = enabled(s.bits,LABELS) && a.height() > 5*u && t > 0.55
+        let selected = s.selected == i
+        let pad = if selected { 3 } else { 1 }
+        let rim = if selected { st.accent } else if enabled(s.bits,LIGHT) { 0xffffff } else { 0x534942 }
+        rounded(dc,box_at(a.l-pad,a.t-pad,a.width()+2*pad,a.height()+2*pad),rim,u+pad)
+        rounded(dc,a,st.bg,u)
+        if !live {
+            let space = a.height() - (if show { 3*u } else { 0 })
+            let size = std.num.max(1,std.num.min(6*u,std.num.min(space,a.width())/2))
+            icon(dc,s.apps[i],box_at(a.l,a.t,a.width(),space),size)
+        }
+        if show {
+            let h = if live { 2*u } else { 3*u }
+            label(dc,box_at(a.l+u/2,a.b-h,a.width()-u,h),s.apps[i].title,st.fg,1)
+        }
+    }
+    let _ = Win.select(dc,old)
+    let _ = Win.invalidate(s.view.id,0,0)
+    let _ = Win.flush(s.view.id)
+    for i in 0..s.thumbs.len() {
+        if s.thumbs[i] != 0 {
+            let dst = tween(s.origins[i],s.targets[i],t)
+            let _ = Win.update(s.thumbs[i],Thumbnail { dst })
+        }
+    }
+}
+
+priv fn activate_window(hwnd: u64) needs { Win } {
+    if hwnd == 0 || Win.visible(hwnd) == 0 { return }
+    if Win.minimized(hwnd) != 0 { let _ = Win.restore(hwnd,9) }
+    let _ = Win.activate(hwnd)
+}
+
+priv fn advance_overview(mut s: Session, now: u64) needs { Win } {
+    let total: f64 = if s.exiting { 220000.0 } else { 295000.0 }
+    let amount = (now-s.start).to_f64()*motion_rate(s.extras)/total
+    s.phase = std.num.clamp(s.view_from+(if s.exiting { -amount } else { amount }),0.0,1.0)
+    if s.exiting && s.phase <= 0.0 {
+        let hwnd = s.pending_window
+        close_view(mut s)
+        activate_window(hwnd)
+        return
+    }
+    if !s.exiting && s.phase >= 1.0 { s.transition = false }
+    paint_view(s)
+}
+
+priv fn exit_overview(mut s: Session, hwnd: u64) needs { Win } {
+    if s.reduced || !enabled(s.bits,MOTION) || s.phase <= 0.01 || s.cells.len() == 0 {
+        close_view(mut s)
+        activate_window(hwnd)
+        return
+    }
+    s.pending_window = hwnd
+    s.view_from = s.phase
+    s.exiting = true
+    s.start = now_us()
+    s.transition = true
+}
+
+test "overview interpolates from real window bounds with no endpoint jumps" {
+    let a = box_at(-305,22,1258,855)
+    let b = box_at(45,134,450,322)
+    assert tween(a,b,smooth(0.0)) == a
+    assert tween(a,b,smooth(1.0)) == b
+    for i in 0i32..100 {
+        let here = tween(a,b,smooth(i.to_f64()/100.0))
+        let next = tween(a,b,smooth((i+1).to_f64()/100.0))
+        assert here.width() >= next.width()-1 && here.height() >= next.height()-1
+    }
+    let tiny = card_bounds(box_at(30,20,100,100),false,12)
+    assert tiny.width() <= 100 && tiny.height() <= 100
+}

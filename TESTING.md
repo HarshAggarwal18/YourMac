@@ -1,7 +1,7 @@
-# Verification report · Tide 0.2.0
+# Verification report · Tide 0.3.0
 
 The build host was Linux x86-64. Windows compatibility checks ran in a
-dedicated Wine 10 prefix on a 1280 × 800 virtual display with disposable
+dedicated Wine 10 prefix on a 1440 × 900 virtual display with disposable
 files and windows. **This release has not run on native Windows.**
 
 ## Automated checks
@@ -9,7 +9,7 @@ files and windows. **This release has not run on native Windows.**
 | Check | Result |
 |---|---|
 | Blood 0.0.28 check and lint | Passed, zero lint findings |
-| Blood native tests on Linux | 20 passed, 0 failed, 0 refused |
+| Blood native tests on Linux | 26 passed, 0 failed, 0 refused |
 | Linux build | Passed. The Linux entry point is a platform notice. |
 | Windows cross-build | Passed. LLVM-MinGW produced an x64 PE GUI executable. |
 | Wine self-check | Exit 20 at DWM thumbnail registration. Window creation, initial drawing setup and visibility passed. Live thumbnails remain unverified. |
@@ -25,7 +25,37 @@ stars, bounded text previews, shortcut collection, calculator input and
 the 29 system-action mappings. Mapping tests check labels and target
 formats. They do not launch the system handlers.
 
-## Interactive checks during development
+## Motion checks in 0.3
+
+The Blood tests cover lens order and hit areas on three edges, retargeting,
+spring position and velocity at equivalent elapsed times, stable ordering of
+running windows, shortcut indexing, overview interpolation, effect endpoints
+and speed settings. These are math and state tests. They do not measure
+display latency or guarantee refresh rates.
+
+Linux GUI checks used the Windows executable under Wine with X11 test input.
+The recording uses a controlled desktop, sample files and the default
+Natural and Genie settings. Pinned shortcuts and Avoid active window were
+turned off for these motion checks. Recording at 60 frames per second can
+include repeated frames.
+
+- Hovered across adjacent shortcuts. Opened Files, navigated to Documents,
+  minimized, restored and reversed direction during a transition.
+- Exercised the bottom, left and right edges. An early restore displayed a
+  black silhouette. The revised renderer uses a 32-bit alpha surface and
+  uploads the first interactive frame before making the panel visible.
+- Switched to Scale and Slide and shrink via the menu, checked open and
+  minimize, then returned to Genie. A 13-second bottom-dock capture was
+  sampled at 60 Hz and downscaled to 160 × 100 grayscale. None of the 780
+  samples crossed the black-frame threshold of 10% of pixels below 10/255.
+  This check targets the observed black silhouette only.
+- Opened the overview with two Notepad windows and used Tab and Enter.
+  The test environment supplied icon cards. DWM still needs a Windows run.
+
+## Prior development checks in 0.2
+
+These earlier checks used a 1280 × 800 display. They have not all been
+repeated with 0.3.
 
 | Scenario | Observed in Wine |
 |---|---|
@@ -40,8 +70,7 @@ formats. They do not launch the system handlers.
 Wine does not implement the full DWM thumbnail path here. Its window manager
 also affected global shortcuts when no Wine window had focus. A shortcut worked
 with Notepad focused. These observations cannot establish reliability on
-Windows. The artifact was relaunched after the final build to check Files,
-column navigation and saved organization data.
+Windows.
 
 ## Native Windows release gate
 

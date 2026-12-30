@@ -1,4 +1,4 @@
-# Tide 0.2.0
+# Tide 0.3.0
 
 A modular Windows desktop companion written in Blood. This is an **unsigned
 experimental build for Windows 11 x64**. Test in a disposable VM before using
@@ -35,6 +35,33 @@ devices → Touchpad → Advanced gestures**. Record Ctrl+Alt+Up as the custom
 upward swipe. Save the old assignment first. This is a Windows shortcut
 mapping, so Windows owns gesture recognition and restoration.
 
+## Motion in 0.3
+
+Move across the dock to magnify neighboring icons. The dock keeps its order
+as focus changes. The first four icons open **Files**, **Applications**,
+**Search** and **Control Center** when all four features are enabled.
+Minimize Files with the yellow button. Select its icon again to return to
+the same folder. Select it during motion to reverse direction. Tide has one
+shared panel, so switching to another page replaces the minimized page.
+
+Open **Ctrl+Alt+T → Animation speed and effect**. Quick, Natural and Relaxed
+control the speed of the dock, overview and panel transitions. Genie, Scale
+and Slide and shrink apply to Tide panels. Natural and Genie are the defaults.
+
+| Menu | What to change |
+|---|---|
+| Desktop and widgets | Extra magnification, Tide shortcuts in dock, click active window to minimize |
+| Dock and menu bar | Magnify on hover |
+| Overview and appearance | Overview animation, live previews and titles |
+| Status, motion and shortcuts | Smooth dock zoom, Animate Tide panels, auto-hide |
+| Presets | Low motion turns off zoom, animated transitions and live previews |
+
+Clicking an active running window's dock icon requests native minimize.
+Click again to restore it. Other applications keep their own window controls
+and Windows animations. The animated overview moves from each window's
+bounds toward a grid and returns on exit. Minimized windows use a synthetic
+origin. The overview uses live DWM previews when Windows grants access.
+
 ## Desktop and windows
 
 - Select a window in Overview with a click or Tab/arrows and Enter. Esc
@@ -61,7 +88,7 @@ mapping, so Windows owns gesture recognition and restoration.
 
 Click the folder in the dock. Click a location, or open **More → Drives**.
 Single-click to select and double-click or press Enter to open. The red
-button closes the panel, yellow minimizes it with an optional Genie effect,
+button closes the panel, yellow minimizes it with the selected effect,
 and green toggles its size. Alt+F4 closes the Files panel. **View** offers
 List, Icons, Columns and Gallery. Columns shows ancestors, the current
 folder and the selected item's details or children. Gallery shows one
@@ -125,7 +152,7 @@ These optional files in `%LOCALAPPDATA%` contain switches and local paths.
 
 - `Tide-preferences-v2.txt` stores main switches. A legacy v1 file is read
   on first use when v2 is missing.
-- `Tide-desktop.txt` stores extra switches, dock edge and accent.
+- `Tide-desktop.txt` stores extra switches, dock edge, motion settings and accent.
 - `Tide-favorites.json` contains starred, pinned and tagged paths in plain text.
 
 Remove those files and any old `Tide-preferences-v1.txt` while the app is

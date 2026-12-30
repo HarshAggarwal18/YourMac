@@ -1,0 +1,214 @@
+namespace tide
+
+// Exact critically damped response under a piecewise constant target. Keeping
+// velocity through retargets avoids a jump when crossing icons or reversing.
+@derive(Copy)
+priv struct Spring { x: f64 = 0.0, speed: f64 = 0.0 }
+
+priv fn follow(a: Spring, target: f64, hz: f64, seconds: f64) -> Spring {
+    let dx = a.x - target
+    let k = (a.speed + hz*dx)*seconds
+    let decay = (-hz*seconds).exp()
+    let offset = (dx + k)*decay
+    let v = (a.speed - hz*k)*decay
+    if offset.abs() < 0.0005 && v.abs() < 0.025 { return Spring { x: target } }
+    Spring { x: target + offset, speed: v }
+}
+
+priv fn smooth(t: f64) -> f64 {
+    let x = std.num.clamp(t,0.0,1.0)
+    x*x*(3.0-2.0*x)
+}
+
+priv fn blend_i(a: i32, b: i32, t: f64) -> i32 {
+    (a.to_f64() + (b.to_f64() - a.to_f64())*t).round().to_i32()
+}
+
+priv fn tween(a: Rect, b: Rect, t: f64) -> Rect {
+    Rect { l: blend_i(a.l,b.l,t), t: blend_i(a.t,b.t,t), r: blend_i(a.r,b.r,t), b: blend_i(a.b,b.b,t) }
+}
+
+// Integrate the smooth magnification function instead of scaling the icons
+// around fixed centers. Adjacent icons share the same transformed boundary.
+priv fn displace(x: f64, cursor: f64, strength: f64) -> f64 {
+    let d = x-cursor
+    let q = std.num.min(1.0,d.abs()/2.35)
+    let integral = q - q*q*q*(1.0-q*0.5)
+    x + (if d < 0.0 { -2.35 } else { 2.35 })*strength*integral
+}
+
+priv struct Lens {
+    cursor: Spring = Spring {}
+    amount: Spring = Spring {}
+    show: Spring = Spring { x: 1.0 }
+    target: f64 = 0.0
+    along: i32 = -1
+    moving: bool = false
+    last: u64 = 0
+    pitch: i32 = 60
+    count: i32 = 0
+    margin: i32 = 0
+    side: u32 = 0
+}
+
+priv fn edge_at(l: Lens, index: i32) -> i32 {
+    let boundary = displace(index.to_f64(),l.cursor.x,l.amount.x)
+    l.margin + (boundary*l.pitch.to_f64()).round().to_i32()
+}
+
+// Canonical coordinates run parallel to the dock, then inwards from the edge.
+priv fn orient(l: Lens, a: Rect) -> Rect {
+    let depth = 2*l.pitch
+    if l.side == LEFT { return box_at(a.t,a.l,a.height(),a.width()) }
+    if l.side == RIGHT { return box_at(depth-a.b,a.l,a.height(),a.width()) }
+    box_at(a.l,depth-a.b,a.width(),a.height())
+}
+
+priv fn slot_icon(l: Lens, i: i32) -> Rect {
+    let left = edge_at(l,i)
+    let right = edge_at(l,i+1)
+    let d = std.num.max(1,right-left-l.pitch/5)
+    let lift = std.num.max(0,right-left-l.pitch)/6
+    let y = l.pitch/6+lift - blend_i(l.pitch*2,0,l.show.x)
+    orient(l,box_at((left+right-d)/2,y,d,d))
+}
+
+priv fn shelf(l: Lens) -> Rect {
+    let pad = l.pitch/10
+    let left = edge_at(l,0)-pad
+    let right = edge_at(l,l.count)+pad
+    orient(l,box_at(left,blend_i(-2*l.pitch,0,l.show.x),right-left,l.pitch+l.pitch/16))
+}
+
+priv fn index_at(l: Lens, along: i32) -> i32 {
+    for i in 0i32..l.count {
+        if along >= edge_at(l,i) && along < edge_at(l,i+1) { return i }
+    }
+    -1
+}
+
+priv fn layout_dock(work: Rect, count: i32, pitch: i32, side: u32, mut l: Lens) -> Rect {
+    let extent = if side != 0 { work.height() } else { work.width() }
+    let inset = pitch / 7
+    let room = std.num.max(1,extent-2*inset)
+    // Keep zoom headroom even on small displays.
+    l.pitch = std.num.max(pitch*2/3,std.num.min(pitch,room/(count+3)))
+    l.count = std.num.min(count,std.num.max(0,room/l.pitch-3))
+    l.side = side
+    l.margin = l.pitch*3/2
+    let span = l.count*l.pitch + l.margin*2
+    if side == 0 {
+        return box_at(work.l+(work.width()-span)/2,work.b-2*l.pitch-inset,span,2*l.pitch)
+    }
+    let x = if side == LEFT { work.l+inset } else { work.r-2*l.pitch-inset }
+    box_at(x,work.t+(work.height()-span)/2,2*l.pitch,span)
+}
+
+priv fn tick_lens(mut l: Lens, strength: f64, visible: bool, now: u64, instant: bool, rate: f64) {
+    let elapsed = if now > l.last { std.num.min(200000u64,now-l.last) } else { 0 }
+    l.last = now
+    let dt = rate*elapsed.to_f64()/1000000.0
+    let show = if visible { 1.0 } else { 0.0 }
+    if instant {
+        l.cursor = Spring { x: l.target }
+        l.amount = Spring { x: strength }
+        l.show = Spring { x: show }
+    } else {
+        l.cursor = follow(l.cursor,l.target,83.0,dt)
+        l.amount = follow(l.amount,strength,if strength > 0.0 { 39.0 } else { 28.0 },dt)
+        l.show = follow(l.show,show,32.0,dt)
+    }
+    l.moving = l.amount.speed != 0.0 || l.cursor.speed != 0.0 || l.show.speed != 0.0 ||
+        l.amount.x != strength || l.show.x != show || l.cursor.x != l.target
+}
+
+// All animation clocks use microseconds. GetTickCount64 is too coarse for
+// high-refresh monitors and is only used as a fallback.
+priv fn now_us() -> u64 needs { Win } {
+    let counter: i64 = 0
+    let freq: i64 = 0
+    if Win.frequency(mut freq) == 0 || freq <= 0 || Win.counter(mut counter) == 0 || counter < 0 { return Win.ticks()*1000 }
+    ((counter/freq)*1000000 + (counter%freq)*1000000/freq).to_u64()
+}
+
+test "lens conserves order, avoids overlaps and tracks rendered hit boundaries" {
+    for edge in [0u32,LEFT,RIGHT] {
+        for n in [1i32,4i32,11i32,80i32] {
+            let l = Lens {}
+            let a = layout_dock(box_at(-160,0,1366,768),n,60,edge,mut l)
+            for k in 0i32..=l.count*8 {
+                l.target = k.to_f64()/8.0
+                tick_lens(mut l,0.82,true,30000,true,1.0)
+                for i in 0i32..l.count {
+                    let rect = slot_icon(l,i)
+                    assert rect.l >= 0 && rect.r <= a.width() && rect.t >= 0 && rect.b <= a.height()
+                    let center = if edge == 0 { (rect.l+rect.r)/2 } else { (rect.t+rect.b)/2 }
+                    assert index_at(l,center) == i
+                    if i > 0 { assert !overlaps(rect,slot_icon(l,i-1)) }
+                }
+            }
+        }
+    }
+}
+
+test "spring position and velocity agree at different frame rates" {
+    let once = follow(Spring {},1.0,28.0,0.1)
+    for steps in [3u64,6u64,12u64,24u64] {
+        let value = Spring {}
+        for _ in 0..steps { value = follow(value,1.0,28.0,0.1/steps.to_f64()) }
+        assert (once.x-value.x).abs() < 0.00001 && (once.speed-value.speed).abs() < 0.00001
+        let reverse = follow(value,0.0,28.0,0.001)
+        assert (value.x-reverse.x).abs() < 0.01
+    }
+}
+
+@repr(C) @derive(Copy)
+priv struct Tracking { size: u32 = 24, flags: u32 = 2, hwnd: u64, duration: u32 = 0 }
+
+// Wake on a frame deadline OR new input, whichever comes first. The idle
+// path still sleeps in GetMessage, with no outstanding periodic frame clock.
+priv fn wait_frame(timer: u64, delay_us: u64) needs { Win } {
+    let ms = ((delay_us+999)/1000).to_u32()
+    let waitable: Vec<u64> = [timer]
+    if timer != 0 {
+        let due = -(delay_us.to_i64()*10)
+        if Win.arm(timer,mut due,0,0,0,0) != 0 {
+            let _ = Win.wait_events(1,waitable,ms+3,0x04ff,4)
+            return
+        }
+    }
+    let _ = Win.wait_events(0,waitable,ms,0x04ff,4)
+}
+
+priv fn dispatch_loop(mut s: Session, path: str) needs { Win, std.sys.Fs } {
+    let timer = Win.wait_timer(0,0,2,0x100002)
+    defer { if timer != 0 { let _ = Win.close_handle(timer) } }
+    let dc = Win.dc(0)
+    let hz = std.num.clamp(Win.caps(dc,116),60,144)
+    let _ = Win.release(0,dc)
+    let interval = 1000000u64/hz.to_u64()
+    let next: u64 = 0
+    let msg = Message {}
+    while true {
+        if !s.lens.moving && !s.animating && !s.transition {
+            next = 0
+            if Win.get(mut msg,0,0,0) <= 0 { break }
+            handle(mut s,msg,path)
+            continue
+        }
+        let now = now_us()
+        if now >= next {
+            if s.lens.moving { dock_progress(mut s,now) }
+            if s.animating { animate_hub(mut s) }
+            if s.transition { advance_overview(mut s,now) }
+            next = if now-next < interval { next+interval } else { now+interval }
+        }
+        if Win.peek_message(mut msg,0,0,0,1) != 0 {
+            if msg.code == 18 { break }
+            handle(mut s,msg,path)
+        } else {
+            let after = now_us()
+            if next > after { wait_frame(timer,next-after) }
+        }
+    }
+}

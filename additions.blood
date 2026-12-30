@@ -11,19 +11,30 @@ priv const LEFT: u32 = 128
 priv const RIGHT: u32 = 256
 priv const MINT: u32 = 512
 priv const VIOLET: u32 = 1024
-priv const EXTRA_DEFAULT: u32 = CALENDAR | RESOURCES | PEEK | FOLLOW | APP_VIEW | SYSTEM_ICONS
+priv const SHORTCUTS: u32 = 2048
+priv const STRONG: u32 = 4096
+priv const CLICK_MIN: u32 = 8192
+priv const CURRENT: u32 = 16384
+priv const FAST: u32 = 32768
+priv const RELAXED: u32 = 65536
+priv const SCALE: u32 = 131072
+priv const SLIDE: u32 = 262144
+priv const EXTRA_MASK: u32 = 524287
+priv const EXTRA_DEFAULT: u32 = CURRENT | SHORTCUTS | STRONG | CLICK_MIN | CALENDAR | RESOURCES | PEEK | FOLLOW | APP_VIEW | SYSTEM_ICONS
 
 priv fn extra_enabled(s: Session, key: u32) -> bool { (s.bits & PAUSE) == 0 && (s.extras & key) != 0 }
 
 priv fn valid_extras(n: u32) -> bool {
-    n < 2048 && (n & (LEFT | RIGHT)) != (LEFT | RIGHT) && (n & (MINT | VIOLET)) != (MINT | VIOLET)
+    n <= EXTRA_MASK && (n & (FAST | RELAXED)) != (FAST | RELAXED) &&
+        (n & (SCALE | SLIDE)) != (SCALE | SLIDE) && (n & (LEFT | RIGHT)) != (LEFT | RIGHT) && (n & (MINT | VIOLET)) != (MINT | VIOLET)
 }
 
 priv fn read_extras(base: str) -> u32 needs { std.sys.Fs } {
     if base == "" { return EXTRA_DEFAULT }
     let t = read_small(std.path.join_in(.Windows,base,"Tide-desktop.txt"),64)
     let n = std.num.parse_u64(t.trim()) ?? EXTRA_DEFAULT.to_u64()
-    if n > 2047 || !valid_extras(n.to_u32()) { return EXTRA_DEFAULT }
+    if n > EXTRA_MASK.to_u64() || !valid_extras(n.to_u32()) { return EXTRA_DEFAULT }
+    if n < 2048 { return n.to_u32() | CURRENT | SHORTCUTS | STRONG | CLICK_MIN }
     n.to_u32()
 }
 
@@ -35,6 +46,9 @@ priv fn add_switches(menu: u64, n: u32) needs { Win } {
         add_item(widgets,300+i,if (n & bit) != 0 { 8 } else { 0 },names[i])
         bit *= 2
     }
+    add_item(widgets,320,if (n & SHORTCUTS) != 0 { 8 } else { 0 },"Tide shortcuts in dock")
+    add_item(widgets,321,if (n & STRONG) != 0 { 8 } else { 0 },"Extra magnification")
+    add_item(widgets,322,if (n & CLICK_MIN) != 0 { 8 } else { 0 },"Click active window to minimize")
     add_item(widgets,0,0x800,"")
     let opts = ["Dock at bottom","Dock on left","Dock on right","Blue accent","Mint accent","Violet accent"]
     let flags: Vec<u32> = [0,LEFT,RIGHT,0,MINT,VIOLET]
@@ -44,9 +58,26 @@ priv fn add_switches(menu: u64, n: u32) needs { Win } {
         add_item(widgets,310+i,if (n & mask) == flags[i] { 8 } else { 0 },opts[i])
     }
     add_item(menu,widgets,16,"Desktop and widgets")
+    let motion = Win.menu()
+    let choices = ["Quick","Natural","Relaxed","Genie","Scale","Slide and shrink"]
+    let values: Vec<u32> = [FAST,0,RELAXED,0,SCALE,SLIDE]
+    for i in 0..choices.len() {
+        if i == 3 { add_item(motion,0,0x800,"") }
+        let mask = if i < 3 { FAST | RELAXED } else { SCALE | SLIDE }
+        add_item(motion,330+i,if (n & mask) == values[i] { 8 } else { 0 },choices[i])
+    }
+    add_item(menu,motion,16,"Animation speed and effect")
 }
 
 priv fn switch_extra(n: u32, cmd: i32) -> u32 {
+    if cmd >= 330 && cmd <= 335 {
+        let values: Vec<u32> = [FAST,0,RELAXED,0,SCALE,SLIDE]
+        let mask = if cmd < 333 { FAST | RELAXED } else { SCALE | SLIDE }
+        return (n & (EXTRA_MASK ^ mask)) | values[(cmd-330).to_u64()]
+    }
+    if cmd == 320 { return n ^ SHORTCUTS }
+    if cmd == 321 { return n ^ STRONG }
+    if cmd == 322 { return n ^ CLICK_MIN }
     if cmd >= 300 && cmd <= 306 {
         let bit: u32 = 1
         for _ in 300..cmd { bit *= 2 }
@@ -55,7 +86,7 @@ priv fn switch_extra(n: u32, cmd: i32) -> u32 {
     if cmd >= 310 && cmd <= 315 {
         let flags: Vec<u32> = [0,LEFT,RIGHT,0,MINT,VIOLET]
         let mask = if cmd < 313 { LEFT | RIGHT } else { MINT | VIOLET }
-        return (n & (2047 ^ mask)) | flags[(cmd-310).to_u64()]
+        return (n & (EXTRA_MASK ^ mask)) | flags[(cmd-310).to_u64()]
     }
     n
 }
@@ -64,7 +95,8 @@ priv fn apply_style(mut s: Session) needs { Win } {
     s.style = style(s.bits,s.style.font)
     if extra_enabled(s,MINT) { s.style.accent = if enabled(s.bits,LIGHT) { 0x686600 } else { 0xc6ed7e } }
     if extra_enabled(s,VIOLET) { s.style.accent = if enabled(s.bits,LIGHT) { 0xaa3591 } else { 0xffaff0 } }
-    for hwnd in [s.bar.id,s.dock.id,s.strip.id] {
+    let _ = Win.set(s.dock.id,-20,0x80080)
+    for hwnd in [s.bar.id,s.strip.id] {
         if extra_enabled(s,TRANSLUCENT) {
             let _ = Win.set(hwnd,-20,0x80080)
             let _ = Win.opacity(hwnd,0,230,2)
@@ -149,25 +181,18 @@ priv fn dock_peek(mut s: Session) needs { Win } {
     dismiss_peek(mut s)
     if s.hover < 0 || !extra_enabled(s,PEEK) || Win.visible(s.dock.id) == 0 { return }
     let u = s.style.unit
-    let count = if enabled(s.bits,PINS) { s.pins.len().to_i32() } else { 0 }
-    let name = "Files"
-    let hwnd: u64 = 0
-    if s.hover > count {
-        let i = (s.hover-count-1).to_u64()
-        if i >= s.apps.len() { return }
-        hwnd = s.apps[i].hwnd
-        name = if enabled(s.bits,LABELS) { s.apps[i].title.clone() } else { "Window" }
-    } else if s.hover > 0 {
-        name = std.path.file_name_in(.Windows,s.pins[(s.hover-1).to_u64()]) ?? "Pinned"
-    }
+    let name = dock_label(s)
+    let idx = s.hover-first_window(s)
+    let hwnd = if idx >= 0 && idx.to_u64() < s.apps.len() { s.apps[idx.to_u64()].hwnd } else { 0 }
     let thumb: u64 = 0
     let live = hwnd != 0 && enabled(s.bits,LIVE) && Win.attach(s.peek.id,hwnd,mut thumb) == 0
-    let w = 21*u
+    let w = if live { 21*u } else { std.num.clamp(name.len().to_i32()+4,7,25)*u }
     let h = if live { 16*u } else { 3*u }
     let side = extra_enabled(s,LEFT | RIGHT)
-    let center = u/2+s.hover*step(s)+step(s)/2
+    let center = (edge_at(s.lens,s.hover)+edge_at(s.lens,s.hover+1))/2
     let x = if extra_enabled(s,LEFT) { s.dock.area.r+u } else if side { s.dock.area.l-u-w } else { s.dock.area.l+center-w/2 }
-    let y = if side { s.dock.area.t+center-h/2 } else { s.dock.area.t-u-h }
+    let icon = slot_icon(s.lens,s.hover)
+    let y = if side { s.dock.area.t+center-h/2 } else { s.dock.area.t+icon.t-u-h }
     let left = std.num.max(s.work.l,std.num.min(x,s.work.r-w))
     let top = std.num.max(s.work.t,std.num.min(y,s.work.b-h))
     if live { s.peek_id = thumb }
@@ -193,6 +218,7 @@ test "dock edges and accents remain mutually exclusive" {
     for i in 300i32..307 {
         assert switch_extra(switch_extra(n,i),i) == n
     }
+    for i in 320i32..323 { assert switch_extra(switch_extra(n,i),i) == n }
     for i in 310i32..316 {
         n = switch_extra(n,i)
         assert valid_extras(n)
@@ -200,4 +226,21 @@ test "dock edges and accents remain mutually exclusive" {
     assert (n & LEFT) == 0 && (n & RIGHT) != 0
     assert (n & VIOLET) != 0 && (n & MINT) == 0
     assert !valid_extras(LEFT|RIGHT)
+}
+
+priv fn motion_rate(extras: u32) -> f64 {
+    if (extras & FAST) != 0 { 1.42 } else if (extras & RELAXED) != 0 { 0.72 } else { 1.0 }
+}
+
+test "speed and effect are independent of dock edge and each other" {
+    let n = switch_extra(EXTRA_DEFAULT,332)
+    for cmd in 333i32..336 {
+        n = switch_extra(n,cmd)
+        n = switch_extra(n,311)
+        assert motion_rate(n) < 1.0 && valid_extras(n) && (n & LEFT) != 0
+    }
+    assert (n & SLIDE) != 0 && (n & SCALE) == 0
+    assert motion_rate(switch_extra(n,330)) > 1.0
+    assert motion_rate(switch_extra(n,331)) == 1.0
+    assert !valid_extras(FAST|RELAXED) && !valid_extras(SLIDE|SCALE)
 }

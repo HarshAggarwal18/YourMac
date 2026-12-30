@@ -1,0 +1,234 @@
+namespace tide
+
+// Compute a single horizontal slice of the source. Side docks use the same
+// curve rotated through 90 degrees. The edge nearest the dock curls first,
+// then the far edge accelerates into the neck of the curve.
+@derive(Copy)
+priv struct Funnel {
+    left: i32, width: i32, top: i32, span: i32, focus: i32, neck: i32, phase: f64
+}
+
+priv fn funnel(a: Rect, x: i32, y: i32, side: u32, size: i32, phase: f64) -> Funnel {
+    let vertical = side == 0
+    let start = if vertical { a.t } else if side == LEFT { -a.r } else { a.l }
+    let end = if vertical { a.b } else if side == LEFT { -a.l } else { a.r }
+    let sink = if vertical { y } else if side == LEFT { -x } else { x }
+    let top = blend_i(start,sink-size/2,smooth((phase-0.22)/0.78))
+    let bottom = blend_i(end,sink+size/2,smooth(phase/0.62))
+    Funnel { left: if vertical { a.l } else { a.t }, width: if vertical { a.width() } else { a.height() },
+        top,span: std.num.max(1,bottom-top),focus: if vertical { x } else { y },neck: size,phase }
+}
+
+priv fn section(f: Funnel, begin: i32, end: i32, side: u32) -> Rect {
+    let q = (begin+end).to_f64()/(2.0*f.span.to_f64())
+    let bend = smooth((f.phase-0.43*(1.0-q))/0.57)
+    let shift = smooth((f.phase-0.34*(1.0-q))/0.59)
+    let width = blend_i(f.width,f.neck,bend)
+    let center = blend_i(f.left+f.width/2,f.focus,shift)
+    let left = center-width/2
+    if side == LEFT { return box_at(-f.top-end,left,end-begin,width) }
+    if side == RIGHT { return box_at(f.top+begin,left,end-begin,width) }
+    box_at(left,f.top+begin,width,end-begin)
+}
+
+priv fn destination(s: Session, mode: u32) -> Rect needs { Win } {
+    let side = s.lens.side
+    let n = s.style.unit*3
+    let work = s.work
+    if Win.visible(s.dock.id) == 0 || s.lens.count == 0 {
+        let x = if side == LEFT { work.l } else if side == RIGHT { work.r-n } else { work.l+(work.width()-n)/2 }
+        let y = if side == 0 { work.b-n } else { work.t+(work.height()-n)/2 }
+        return box_at(x,y,n,n)
+    }
+    let slot = dock_modes(s.bits,s.extras)
+    let idx: i32 = 0
+    for i in 0..slot.len() { if slot[i] == mode && i.to_i32() < s.lens.count { idx = i.to_i32() } }
+    let l = Lens { pitch: s.lens.pitch,count: s.lens.count,side,margin: s.lens.margin }
+    let a = slot_icon(l,idx)
+    box_at(s.dock.area.l+a.l,s.dock.area.t+a.t,a.width(),a.height())
+}
+
+priv fn show_hub(s: Session) needs { Win } {
+    let _ = Win.position(s.hub.id,std.u64.MAX-1,0,0,0,0,0x43)
+    let _ = Win.activate(s.hub.id)
+}
+
+priv fn finish_animation(mut s: Session) needs { Win } {
+    if s.animating {
+        let _ = Win.show(s.ghost.id,0)
+        clear_buffer(mut s.ghost)
+        s.animating = false
+    }
+    if Win.visible(s.hub.id) == 0 { clear_buffer(mut s.hub) }
+}
+
+@repr(C) @derive(Copy)
+priv struct BitmapInfo {
+    size: u32 = 40, w: i32, h: i32, planes: u16 = 1, bits: u16 = 32,
+    compression: u32 = 0, bytes: u32 = 0, x: i32 = 0, y: i32 = 0, colors: u32 = 0, important: u32 = 0
+}
+
+// GDI draws BGR with the high byte unspecified. Normalize it once per
+// transition. SRCCOPY between 32-bit DIBs carries alpha into the output.
+priv fn normalize_alpha(p: Panel, keyed: bool) -> bool needs { Win } {
+    let n = p.area.width().to_u64()*p.area.height().to_u64()
+    if n == 0 || n > 24000000 { return false }
+    let data = Vec.filled<u32>(n,0)
+    let bytes = (4*n).to_i32()
+    let _ = Win.select(p.dc,p.old)
+    defer { let _ = Win.select(p.dc,p.bitmap) }
+    if Win.read_pixels(p.bitmap,bytes,mut data) != bytes { return false }
+    for i in 0..n {
+        // COLORREF 0x010203 is stored as BGR bytes in a 32-bit DIB.
+        data[i] = if keyed && (data[i] & 0xffffff) == 0x030201 { 0 } else { data[i] | 0xff000000 }
+    }
+    Win.write_pixels(p.bitmap,bytes.to_u32(),data) == bytes
+}
+
+// Upload the panel while it is still hidden. This avoids exposing an
+// empty window between ShowWindow and WM_PAINT.
+// Only transient surfaces should become visible immediately.
+priv fn upload_layer(p: Panel, opacity: u32, show_now: bool) -> bool needs { Win } {
+    let g = p.area
+    let blend: u32 = 0x01000000 | (opacity*65536)
+    if Win.layer(p.id,0,Size { w: g.l,h: g.t },Size { w: g.width(),h: g.height() },p.dc,Size {},0,mut blend,2) == 0 { return false }
+    if show_now && Win.visible(p.id) == 0 { let _ = Win.show(p.id,8) }
+    true
+}
+
+priv fn scaled_bounds(a: Rect, x: i32, y: i32, side: u32, phase: f64, slide: bool) -> Rect {
+    let t = smooth(phase)
+    let w = blend_i(a.width(),1,t)
+    let h = blend_i(a.height(),1,t)
+    let drift = if slide { smooth((phase-0.28)/0.72) } else { t }
+    let across = t
+    let cx = blend_i(a.l+a.width()/2,x,if side == 0 { drift } else { across })
+    let cy = blend_i(a.t+a.height()/2,y,if side == 0 { across } else { drift })
+    box_at(cx-w/2,cy-h/2,w,h)
+}
+
+priv fn animate_hub(mut s: Session) needs { Win } {
+    let time = now_us()
+    let elapsed = if time < s.anim_start { 0 } else { time-s.anim_start }
+    let duration: u64 = if s.opening { 315000 } else { 385000 }
+    let distance = elapsed.to_f64()*motion_rate(s.extras)/duration.to_f64()
+    let progress = if s.opening { s.from_phase-distance } else { s.from_phase+distance }
+    s.genie_phase = std.num.clamp(progress,0.0,1.0)
+    if (s.opening && progress <= 0.0) || (!s.opening && progress >= 1.0) {
+        if s.opening { show_hub(s) }
+        finish_animation(mut s)
+        return
+    }
+    let a = s.hub.area
+    let g = s.ghost.area
+    let area = box_at(a.l-g.l,a.t-g.t,a.width(),a.height())
+    let dc = s.ghost.dc
+    let sink = s.sink
+    let side = s.lens.side
+    let x = sink.l-g.l+sink.width()/2
+    let y = sink.t-g.t+sink.height()/2
+    fill(dc,box_at(0,0,g.width(),g.height()),0)
+    if extra_enabled(s,SCALE | SLIDE) {
+        let r = scaled_bounds(area,x,y,side,progress,extra_enabled(s,SLIDE))
+        let _ = Win.stretch(dc,r.l,r.t,r.width(),r.height(),s.hub.dc,0,0,a.width(),a.height(),0xcc0020)
+    } else {
+        let z = smooth((progress-0.82)/0.18)
+        let f = funnel(area,x,y,side,blend_i(sink.width(),1,z),progress)
+        // Iterate in output coordinates. Every scanline is written exactly
+        // once, even when the window is only a few pixels high.
+        let length = if side == 0 { a.height() } else { a.width() }
+        let runs = std.num.min(720,std.num.min(length,f.span))
+        for row in 0i32..runs {
+            let dst = section(f,f.span*row/runs,f.span*(row+1)/runs,side)
+            let i = if side == LEFT { runs-1-row } else { row }
+            let first = length*i/runs
+            let len = length*(i+1)/runs-first
+            let src = if side == 0 { box_at(0,first,a.width(),len) } else { box_at(first,0,len,a.height()) }
+            let _ = Win.stretch(dc,dst.l,dst.t,dst.width(),dst.height(),s.hub.dc,src.l,src.t,src.width(),src.height(),0xcc0020)
+        }
+    }
+    if !upload_layer(s.ghost,255,true) {
+        if s.opening { show_hub(s) } else { let _ = Win.show(s.hub.id,0) }
+        finish_animation(mut s)
+        return
+    }
+}
+
+priv fn begin_genie(mut s: Session, opening: bool) needs { Win } {
+    if !s.animating {
+        s.sink = destination(s,s.lib.mode)
+        let a = s.hub.area
+        let b = s.sink
+        // Cover only the swept area. Include the intermediate centerline
+        // when one edge of the panel is nearer to the dock than the other.
+        let margin = s.style.unit*3
+        let swept = Rect { l: std.num.min(a.l,b.l)-margin,t: std.num.min(a.t,b.t)-margin,
+            r: std.num.max(a.r,b.r)+margin,b: std.num.max(a.b,b.b)+margin }
+        if (Win.property(s.hub.id,c"TideSurface") == 0 && !normalize_alpha(s.hub,false)) || !prepare(mut s.ghost,swept,0) {
+            if opening { show_hub(s) } else { let _ = Win.show(s.hub.id,0)
+                clear_buffer(mut s.hub)
+            }
+            return
+        }
+        let _ = Win.stretch_mode(s.ghost.dc,3)
+        s.genie_phase = if opening { 1.0 } else { 0.0 }
+    }
+    s.from_phase = s.genie_phase
+    s.opening = opening
+    s.animating = true
+    s.anim_start = now_us()
+    animate_hub(mut s)
+    if !opening { let _ = Win.show(s.hub.id,0) }
+}
+
+priv fn close_hub(mut s: Session, animate: bool) needs { Win } {
+    if s.hub.dc == 0 { return }
+    if animate { s.minimized_page = s.lib.mode } else { s.minimized_page = 0 }
+    if animate && !s.reduced && enabled(s.bits,GENIE) { begin_genie(mut s,false) }
+    else {
+        let _ = Win.show(s.hub.id,0)
+        finish_animation(mut s)
+    }
+}
+
+test "genie is continuous, reversible and reaches the icon on every edge" {
+    let a = box_at(87,100,901,603)
+    for side in [0u32,LEFT,RIGHT] {
+        let x: i32 = if side == LEFT { 32 } else { 1050 }
+        let y: i32 = if side == 0 { 765 } else { 247 }
+        for i in 0i32..=100 {
+            let f = funnel(a,x,y,side,1,i.to_f64()/100.0)
+            let first = section(f,0,1,side)
+            let last = section(f,f.span-1,f.span,side)
+            assert f.span > 0 && first.width() > 0 && first.height() > 0
+            if i == 0 {
+                if side == 0 { assert first.t == a.t && last.b == a.b && first.width() == a.width() }
+                else if side == LEFT { assert first.r == a.r && last.l == a.l }
+                else { assert first.l == a.l && last.r == a.r }
+            }
+            if i == 100 {
+                assert (first.l-x).to_f64().abs() <= 1.0 && (first.t-y).to_f64().abs() <= 1.0
+            }
+            if f.span > 1 {
+                let second = section(f,1,2,side)
+                if side == 0 { assert second.t == first.b }
+                else if side == LEFT { assert second.r == first.l }
+                else { assert second.l == first.r }
+            }
+        }
+    }
+}
+
+test "scale and slide both end on the icon with positive dimensions" {
+    let a = box_at(32,44,815,577)
+    for side in [0u32,LEFT,RIGHT] {
+        for slide in [false,true] {
+            assert scaled_bounds(a,100,800,side,0.0,slide) == a
+            assert scaled_bounds(a,100,800,side,1.0,slide) == box_at(100,800,1,1)
+            for i in 0i32..100 {
+                let b = scaled_bounds(a,100,800,side,i.to_f64()/100.0,slide)
+                assert b.width() > 0 && b.height() > 0
+            }
+        }
+    }
+}

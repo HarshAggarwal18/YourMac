@@ -43,7 +43,7 @@ pub fn options() -> Vec<str> {
      "Light appearance", "Large icons", "Hide in full screen", "Avoid active window", "Tide Files", "Spotlight search", "App grid", "Quick Look",
      "Image previews", "Window layouts", "Stage groups", "Control Center",
      "Battery status", "Date", "Auto-hide dock", "Smooth dock zoom",
-     "Genie for Tide panels", "Upper-left overview corner", "Pinned shortcuts", "Pause Tide"]
+     "Animate Tide panels", "Upper-left overview corner", "Pinned shortcuts", "Pause Tide"]
 }
 
 pub fn enabled(bits: u32, flag: u32) -> bool {
@@ -127,14 +127,6 @@ pub fn fit(area: Rect, w: i32, h: i32) -> Rect {
     box_at(area.l + (area.width() - tw) / 2, area.t + (area.height() - th) / 2, tw, th)
 }
 
-// Ease out from the center of the card. Both axes share one time base.
-pub fn reveal(a: Rect, elapsed: u64) -> Rect {
-    if elapsed >= 200 { return a }
-    let k = (200 - elapsed).to_i64()
-    let dx = (a.width().to_i64() * k * k * k / 64000000).to_i32()
-    let dy = (a.height().to_i64() * k * k * k / 64000000).to_i32()
-    Rect { l: a.l + dx, t: a.t + dy, r: a.r - dx, b: a.b - dy }
-}
 
 pub fn main() -> u8 {
     if std.os.target() is .Windows {

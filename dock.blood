@@ -1,0 +1,229 @@
+namespace tide
+
+priv const KEY_COLOR: u32 = 0x010203
+
+priv fn dock_modes(bits: u32, extras: u32) -> Vec<u32> {
+    let list: Vec<u32> = [FILES]
+    if (extras & SHORTCUTS) != 0 {
+        for mode in [LAUNCH,FIND,CONTROL] {
+            if enabled(bits,mode) { list.push(mode) }
+        }
+    }
+    list
+}
+
+priv fn first_window(s: Session) -> i32 {
+    dock_modes(s.bits,s.extras).len().to_i32() + (if enabled(s.bits,PINS) { s.pins.len().to_i32() } else { 0 })
+}
+
+priv fn dock_point(s: Session, x: i32, y: i32) -> i32 {
+    if s.lens.side == 0 { x-s.dock.area.l } else { y-s.dock.area.t }
+}
+
+priv fn dock_label(s: Session) -> str {
+    if s.hover < 0 { return "" }
+    let keys = dock_modes(s.bits,s.extras)
+    let k = s.hover.to_u64()
+    if k < keys.len() {
+        return match keys[k] { FILES => "Files", LAUNCH => "Applications", FIND => "Search", _ => "Control Center" }
+    }
+    if k < first_window(s).to_u64() { return std.path.file_name_in(.Windows,s.pins[k-keys.len()]) ?? "Pinned" }
+    let idx = k-first_window(s).to_u64()
+    if idx < s.apps.len() && enabled(s.bits,LABELS) { return s.apps[idx].title.clone() }
+    "Window"
+}
+
+// Use an unchanged backing surface while the pointer moves. Color-keyed
+// margins let the lens grow beyond the shelf without covering other apps.
+priv fn paint_dock(s: Session) needs { Win } {
+    if s.dock.dc == 0 { return }
+    let dc = s.dock.dc
+    let l = s.lens
+    let bar = shelf(l)
+    let light = enabled(s.bits,LIGHT)
+    let radius = l.pitch*2/3
+    fill(dc,box_at(0,0,s.dock.area.width(),s.dock.area.height()),KEY_COLOR)
+    rounded(dc,bar,if light { 0xfffffe } else { 0x928575 },radius)
+    rounded(dc,box_at(bar.l+1,bar.t+1,bar.width()-2,bar.height()-2),if light { 0xece6e1 } else { 0x473c34 },radius-2)
+    let keys = dock_modes(s.bits,s.extras)
+    let split = first_window(s)
+    let old = Win.select(dc,s.style.font)
+    if split < l.count {
+        let x = edge_at(l,split)
+        let shift = blend_i(2*l.pitch,0,l.show.x)
+        fill(dc,orient(l,box_at(x,l.pitch/5-shift,1,2*l.pitch/3)),if light { 0xbcb4ad } else { 0x837568 })
+    }
+    let g: u64 = 0
+    if s.gfx != 0 && Win.graphics(dc,mut g) == 0 {
+        let _ = Win.interpolation(g,3)
+        for i in 0..std.num.min(keys.len(),l.count.to_u64()) {
+            let a = slot_icon(l,i.to_i32())
+            let modes = modes()
+            for j in 0..modes.len() {
+                if modes[j] == keys[i] && s.art[j] != 0 {
+                    let _ = Win.draw_image(g,s.art[j],a.l,a.t,a.width(),a.height())
+                }
+            }
+        }
+        let _ = Win.release_gfx(g)
+    }
+    for i in 0i32..l.count {
+        let a = slot_icon(l,i)
+        if i < keys.len().to_i32() {
+            if g == 0 { label(dc,a,initials(pages()[i.to_u64()]),s.style.fg,1) }
+        } else if i < split {
+            let j = i.to_u64()-keys.len()
+            let handle = s.pin_art.get(j) ?? 0
+            if handle == 0 || Win.draw_icon(dc,a.l,a.t,handle,a.width(),a.height(),0,0,3) == 0 {
+                rounded(dc,a,0x966439,a.width()/2)
+                label(dc,a,initials(std.path.file_name_in(.Windows,s.pins[j]) ?? "?"),0xffffff,1)
+            }
+        } else {
+            let item = s.apps[(i-split).to_u64()]
+            icon(dc,item,a,a.width())
+            if enabled(s.bits,DOTS) {
+                let x = (edge_at(l,i)+edge_at(l,i+1))/2
+                let y = l.pitch/16-blend_i(2*l.pitch,0,l.show.x)
+                let d = std.num.max(3,l.pitch/14)
+                let w = if item.hwnd == s.active { 2*d } else { d }
+                rounded(dc,orient(l,box_at(x-w/2,y,w,d)),if w > d { s.style.accent } else { s.style.fg },d)
+            }
+        }
+    }
+    let _ = Win.select(dc,old)
+    if normalize_alpha(s.dock,true) {
+        let _ = upload_layer(s.dock,if extra_enabled(s,TRANSLUCENT) { 235 } else { 255 },true)
+    }
+}
+
+priv fn wants_dock(s: Session) -> bool {
+    !s.suppressed && enabled(s.bits,DOCK) && (!enabled(s.bits,AUTOHIDE) || s.dock_revealed)
+}
+
+priv fn dock_progress(mut s: Session, now: u64) needs { Win } {
+    if s.dock.dc == 0 { s.lens.moving = false
+        return
+    }
+    let visible = wants_dock(s)
+    let gain = if extra_enabled(s,STRONG) { 0.82 } else { 0.58 }
+    let strength = if visible && s.hover >= 0 && enabled(s.bits,ZOOM) { gain } else { 0.0 }
+    tick_lens(mut s.lens,strength,visible,now,s.reduced || !enabled(s.bits,BLEND),motion_rate(s.extras))
+    if s.hover >= 0 {
+        let current = index_at(s.lens,s.lens.along)
+        if current != s.hover {
+            dismiss_peek(mut s)
+            s.hover = current
+            if current >= 0 && extra_enabled(s,PEEK) { let _ = Win.timer(s.bar.id,7,410,0) }
+        }
+    }
+    if !visible && s.lens.show.x <= 0.001 {
+        let _ = Win.show(s.dock.id,0)
+        s.lens.moving = false
+        return
+    }
+    paint_dock(s)
+}
+
+priv fn reset_hover(mut s: Session) needs { Win } {
+    if s.hover >= 0 || s.peek.dc != 0 { dismiss_peek(mut s) }
+    s.hover = -1
+    s.lens.amount = Spring {}
+    s.lens.moving = false
+}
+
+priv fn place_dock(mut s: Session) needs { Win } {
+    let n = first_window(s) + s.apps.len().to_i32()
+    let pitch = step(s)
+    let previous = s.lens.count
+    let area = layout_dock(s.work,n,pitch,s.extras & (LEFT | RIGHT),mut s.lens)
+    let b = shelf(s.lens)
+    let occupied = box_at(area.l+b.l,area.t+b.t,b.width(),b.height())
+    if s.lens.count == 0 || !enabled(s.bits,DOCK) || s.suppressed || (!s.dock_revealed && overlaps(occupied,s.avoid)) {
+        reset_hover(mut s)
+        let _ = Win.show(s.dock.id,0)
+        return
+    }
+    if area != s.dock.area || previous != s.lens.count {
+        reset_hover(mut s)
+        s.lens.show = Spring { x: if wants_dock(s) { 1.0 } else { 0.0 } }
+    }
+    if !prepare(mut s.dock,area,0) { return }
+    dock_progress(mut s,now_us())
+}
+
+priv fn hover_at(mut s: Session, along: i32) needs { Win } {
+    let i = index_at(s.lens,along)
+    if i < 0 && s.hover < 0 { return }
+    s.lens.along = along
+    let now = now_us()
+    if !s.lens.moving { s.lens.last = now }
+    if i != s.hover {
+        dismiss_peek(mut s)
+        if i >= 0 && extra_enabled(s,PEEK) { let _ = Win.timer(s.bar.id,7,410,0) }
+        s.hover = i
+    }
+    if i >= 0 {
+        let focus = (along-s.lens.margin).to_f64()/s.lens.pitch.to_f64()
+        s.lens.target = std.num.clamp(focus,0.5,s.lens.count.to_f64()-0.5)
+        if s.lens.amount.x == 0.0 { s.lens.cursor = Spring { x: s.lens.target } }
+        let tracking = Tracking { hwnd: s.dock.id }
+        let _ = Win.track(mut tracking)
+    }
+    if enabled(s.bits,ZOOM) {
+        if s.reduced || !enabled(s.bits,BLEND) { dock_progress(mut s,now) }
+        else { s.lens.moving = true }
+    }
+}
+
+priv fn dock_input(mut s: Session, m: Message, click: bool) needs { Win, std.sys.Fs } {
+    let along = dock_point(s,m.x,m.y)
+    let i = index_at(s.lens,along)
+    if !click { hover_at(mut s,along)
+        return
+    }
+    if i < 0 { return }
+    let keys = dock_modes(s.bits,s.extras)
+    let k = i.to_u64()
+    let split = first_window(s).to_u64()
+    if k < keys.len() {
+        if keys[k] == FILES && !enabled(s.bits,FILES) { launch("shell:MyComputerFolder")
+            return
+        }
+        let names = modes()
+        for j in 0..names.len() { if keys[k] == names[j] { shortcut(mut s,j+3)
+            return
+        } }
+    } else if k < split {
+        pin_action(mut s,k-keys.len())
+    } else {
+        let idx = k-split
+        if idx >= s.apps.len() { return }
+        let hwnd = s.apps[idx].hwnd
+        if Win.key(16) < 0 && extra_enabled(s,APP_VIEW) && enabled(s.bits,OVERVIEW) {
+            s.same_app = hwnd
+            shortcut(mut s,2)
+        } else if extra_enabled(s,CLICK_MIN) && Win.foreground() == hwnd && Win.minimized(hwnd) == 0 {
+            let _ = Win.restore(hwnd,6)
+        } else { choose_app(mut s,idx) }
+    }
+}
+
+test "disabled pages never shift a pinned or running shortcut onto a different action" {
+    assert dock_modes(DEFAULTS,SHORTCUTS).len() == 4
+    let list = dock_modes(FIND|FILES,SHORTCUTS)
+    assert list.len() == 2 && list[1] == FIND
+    assert dock_modes(DEFAULTS,0).len() == 1
+}
+
+priv fn stabilize(mut apps: Vec<App>, old: Vec<App>) {
+    let order = Map.new<u64,u64>()
+    for i in 0..old.len() { order.insert(old[i].hwnd,i) }
+    apps.sort_by_key { item => order.get(item.hwnd) ?? old.len() }
+}
+
+test "focus changes retain dock order and new windows are appended" {
+    let old: Vec<App> = [App { hwnd: 1,title: "A" }, App { hwnd: 2,title: "B" }]
+    let fresh: Vec<App> = [App { hwnd: 3,title: "C" }, App { hwnd: 2,title: "New" }, App { hwnd: 1,title: "A" }]
+    stabilize(mut fresh,old)
+    assert fresh[0].hwnd == 1 && fresh[1].title == "New" && fresh[2].hwnd == 3
+}

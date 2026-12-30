@@ -194,14 +194,20 @@ priv fn paint_hub(s: Session) needs { Win, std.sys.Fs } {
             title = titles[i].clone()
         }
         if enabled(s.bits,keys[i]) {
-            label(dc,box_at(2*u,area.t,13*u,area.height()),titles[i],if b.mode == keys[i] { st.accent } else { st.fg },0)
+            label(dc,box_at(4*u,area.t,11*u,area.height()),titles[i],if b.mode == keys[i] { st.accent } else { st.fg },0)
         }
     }
     if enabled(s.bits, FILES) {
-        label(dc,box_at(2*u,17*u,12*u,3*u),"LOCATIONS",st.accent,0)
+        label(dc,box_at(2*u,17*u,12*u,3*u),"Locations",st.accent,0)
         let places = locations()
         for i in 0..places.len() {
-            label(dc,box_at(2*u,(20+i.to_i32()*3)*u,13*u,3*u),places[i],st.fg,0)
+            let y = (20+i.to_i32()*3)*u
+            let active = if i == 0 { here(b) == b.home } else { here(b) == std.path.join_in(.Windows,b.home,places[i]) }
+            if b.mode == FILES && active {
+                rounded(dc,box_at(u,y,14*u,3*u),if enabled(s.bits,LIGHT) { 0xf5daba } else { 0x785334 },u)
+            }
+            folder_icon(dc,2*u,y+3*u/4,3*u/2)
+            label(dc,box_at(4*u,y,11*u,3*u),places[i],st.fg,0)
         }
     }
     if b.mode == FILES {
@@ -218,7 +224,25 @@ priv fn paint_hub(s: Session) needs { Win, std.sys.Fs } {
         else if b.query != "" { "Search    ${b.query}|" }
         else if b.mode == FIND { "Search apps, windows, this folder or calculate  7 * 8" }
         else { "Type to filter" }
-    label(dc,box_at(search.l+u,search.t,search.width()-2*u,search.height()),prompt,st.fg,0)
+    let g: u64 = 0
+    if s.gfx != 0 && Win.graphics(dc,mut g) == 0 {
+        let _ = Win.interpolation(g,3)
+        for i in 0..keys.len() {
+            if enabled(s.bits,keys[i]) && s.art[i] != 0 {
+                let _ = Win.draw_image(g,s.art[i],7*u/4,(5+3*i.to_i32())*u+5*u/8,7*u/4,7*u/4)
+            }
+        }
+        let _ = Win.antialias(g,4)
+        let pen: u64 = 0
+        let tint: u32 = if enabled(s.bits,LIGHT) { 0xff687482 } else { 0xffb4bfcc }
+        if Win.pen(tint,2.0,2,mut pen) == 0 {
+            let _ = Win.ring(g,pen,search.l+u,search.t+u,u*5/6,u*5/6)
+            let _ = Win.line(g,pen,search.l+7*u/4,search.t+7*u/4,search.l+9*u/4,search.t+9*u/4)
+            let _ = Win.pen_free(pen)
+        }
+        let _ = Win.release_gfx(g)
+    }
+    label(dc,box_at(search.l+3*u,search.t,search.width()-4*u,search.height()),prompt,st.fg,0)
     if !b.preview && b.mode == FILES && b.view == 3 && pick(b).is_some() { draw_gallery(s,a) }
     else if b.preview && pick(b).is_some() {
         quick_look(s,b.items[b.filtered[b.at]],box_at(a.x,8*u,a.w-a.x-u,a.h-12*u))
@@ -232,6 +256,9 @@ priv fn paint_hub(s: Session) needs { Win, std.sys.Fs } {
         let count = std.num.min(a.capacity(), b.filtered.len() - start)
         for i in 0..count {
             let e = b.items[b.filtered[start+i]]
+            if !b.icons && i%2 == 1 {
+                rounded(dc,body.cell(i),if enabled(s.bits,LIGHT) { 0xf3f2f2 } else { 0x37302b },u)
+            }
             draw_entry(dc,e,body.cell(i),st,b.at == start+i,b.stars.contains(e.path) || s.pins.contains(e.path),b.icons,extra_enabled(s,SYSTEM_ICONS),u)
             if b.mode == FILES { tag_dots(dc,b,e,body.cell(i),u) }
         }
@@ -249,7 +276,12 @@ priv fn paint_hub(s: Session) needs { Win, std.sys.Fs } {
         else { "$index of ${b.filtered.len()}    ·    Enter  Open     Esc  Close" }
     label(dc,box_at(a.x,a.h-4*u,a.w-a.x-u,4*u),footer,st.accent,0)
     let _ = Win.select(dc,old)
-    let _ = Win.invalidate(s.hub.id,0,0)
+    if Win.property(s.hub.id,c"TideSurface") == 0 || !normalize_alpha(s.hub,false) || !upload_layer(s.hub,255,false) {
+        let _ = Win.set(s.hub.id,-20,0x80)
+        let _ = Win.mark(s.hub.id,c"TideSurface",0)
+        let _ = Win.set(s.hub.id,0,dc)
+        let _ = Win.invalidate(s.hub.id,0,0)
+    }
 }
 
 test "browser paging never paints a cell outside the body" {

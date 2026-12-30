@@ -58,94 +58,25 @@ priv fn expand_hub(mut s: Session, full: bool) -> bool needs { Win } {
 priv fn show_page(mut s: Session, mode: u32) needs { Win, std.sys.Fs } {
     if !enabled(s.bits,mode) { return }
     close_view(mut s)
+    let restore = s.minimized_page == mode && mode == s.lib.mode
+    let new_panel = s.hub.dc == 0 || s.animating
     finish_animation(mut s)
     if s.hub.dc == 0 {
         refresh(mut s,false)
         if !expand_hub(mut s,false) { return }
     }
-    s.lib.mode = mode
-    s.lib.view = 0
-    s.lib.icons = mode == LAUNCH || mode == CONTROL
-    reset_filter(mut s.lib)
-    load_page(mut s.lib,s.bits)
+    s.minimized_page = 0
+    if !restore {
+        s.lib.mode = mode
+        s.lib.view = 0
+        s.lib.icons = mode == LAUNCH || mode == CONTROL
+        reset_filter(mut s.lib)
+        load_page(mut s.lib,s.bits)
+    }
     paint_hub(s)
-    let _ = Win.position(s.hub.id,std.u64.MAX-1,0,0,0,0,0x43)
-    let _ = Win.activate(s.hub.id)
-}
-
-priv fn close_hub(mut s: Session, animate: bool) needs { Win } {
-    if s.hub.dc == 0 { return }
-    let _ = Win.show(s.hub.id,0)
-    if animate && !s.reduced && enabled(s.bits,GENIE) && !s.animating {
-        if prepare(mut s.ghost,s.work,0) {
-            let _ = Win.set(s.ghost.id,-20,0x800a0)
-            let _ = Win.opacity(s.ghost.id,0x010203,255,1)
-            s.anim_start = Win.ticks()
-            s.animating = true
-            if Win.timer(s.ghost.id,3,15,0) != 0 { animate_hub(mut s)
-                return
-            }
-        }
-    }
-    finish_animation(mut s)
-}
-
-priv fn finish_animation(mut s: Session) needs { Win } {
-    if s.animating {
-        let _ = Win.kill(s.ghost.id,3)
-        let _ = Win.show(s.ghost.id,0)
-        clear_buffer(mut s.ghost)
-        s.animating = false
-    }
-    if Win.visible(s.hub.id) == 0 { clear_buffer(mut s.hub) }
-}
-
-// Warp only the pixels owned by Tide. The lower edge reaches the dock first.
-priv fn warp(a: Rect, target: i32, bottom: i32, row: i32, elapsed: i32) -> Rect {
-    let y = a.t + a.height()*row/48
-    let next = a.t + a.height()*(row+1)/48
-    let t = std.num.clamp(elapsed*5 - (48-row)*5,0,1000)
-    let ease = t*t/1000*(3000-2*t)/1000
-    let phase = std.num.clamp(elapsed*4,0,1000)
-    let l = a.l + (target - a.l)*ease/1000
-    let w = std.num.max(1,a.width()*(1000-ease)/1000)
-    let top = y+(bottom-y)*phase/1000
-    let end = next+(bottom-next)*phase/1000
-    box_at(l,top,w,std.num.max(1,end-top+1))
-}
-
-// Map a horizontal row into a column for a side dock. Mirroring the
-// longitudinal axis keeps the edge nearest the folder moving first.
-priv fn warp_edge(a: Rect, x: i32, y: i32, edge: u32, row: i32, elapsed: i32) -> Rect {
-    if edge == 0 { return warp(a,x,y,row,elapsed) }
-    let flipped = edge == LEFT
-    let area = box_at(a.t,if flipped { -a.r } else { a.l },a.height(),a.width())
-    let p = warp(area,y,if flipped { -x } else { x },if flipped { 47-row } else { row },elapsed)
-    box_at(if flipped { 1-p.b } else { p.t },p.l,p.height(),p.width())
-}
-
-priv fn animate_hub(mut s: Session) needs { Win } {
-    let elapsed = Win.ticks()-s.anim_start
-    if elapsed >= 250 { finish_animation(mut s)
-        return
-    }
-    let a = s.hub.area
-    let area = box_at(a.l-s.work.l,a.t-s.work.t,a.width(),a.height())
-    let dc = s.ghost.dc
-    fill(dc,box_at(0,0,s.work.width(),s.work.height()),0x010203)
-    let shown = Win.visible(s.dock.id) != 0
-    let edge = if shown { s.extras & (LEFT | RIGHT) } else { 0 }
-    let tx = if shown { s.dock.area.l-s.work.l+step(s)/2 } else { s.work.width()/2 }
-    let ty = if shown { s.dock.area.t-s.work.t+step(s)/2 } else { s.work.height()-s.style.unit }
-    for row in 0i32..48 {
-        let dst = warp_edge(area,tx,ty,edge,row,elapsed.to_i32())
-        let extent = if edge == 0 { a.height() } else { a.width() }
-        let start = extent*row/48
-        let len = extent*(row+1)/48-start
-        let src = if edge == 0 { box_at(0,start,a.width(),len) } else { box_at(start,0,len,a.height()) }
-        let _ = Win.stretch(dc,dst.l,dst.t,dst.width(),dst.height(),s.hub.dc,src.l,src.t,src.width(),src.height(),0xcc0020)
-    }
-    present(s.ghost)
+    if new_panel && !s.reduced && enabled(s.bits,GENIE) && Win.visible(s.dock.id) != 0 {
+        begin_genie(mut s,true)
+    } else { show_hub(s) }
 }
 
 priv fn open_item(mut s: Session) needs { Win, std.sys.Fs } {
@@ -269,6 +200,7 @@ priv fn command(mut s: Session, id: u64) needs { Win, std.sys.Fs } {
         }
         star(mut s.pins,path)
         remember(s)
+        cache_pins(mut s)
         paint_shell(mut s)
     }
     if !files { return }
@@ -457,30 +389,6 @@ priv fn browse_mouse(mut s: Session, m: Message) needs { Win, std.sys.Fs } {
                 open_item(mut s)
             }
             return
-        }
-    }
-}
-
-test "genie curves toward the dock and each slice shrinks" {
-    let a = box_at(80,60,960,480)
-    for i in 0i32..48 {
-        let start = warp(a,240,760,i,0)
-        let end = warp(a,240,760,i,250)
-        assert start.width() == 960 && end.width() == 1
-        assert end.l == 240 && end.t == 760
-        assert warp(a,240,760,i,120).width() < start.width()
-    }
-}
-
-test "both side docks take every strip to the folder center" {
-    let a = box_at(112,76,1056,648)
-    for edge in [LEFT,RIGHT] {
-        let x: i32 = if edge == LEFT { 42 } else { 1238 }
-        for i in 0i32..48 {
-            let final_box = warp_edge(a,x,367,edge,i,250)
-            assert final_box.l == x && final_box.t == 367
-            assert final_box.height() == 1
-            assert warp_edge(a,x,367,edge,i,0).height() == a.height()
         }
     }
 }

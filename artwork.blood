@@ -1,0 +1,99 @@
+namespace tide
+
+// GDI+ uses ARGB colors. Rasterize the four Tide glyphs once at high
+// resolution. During pointer motion we only sample the cached surfaces.
+priv fn gel(g: u64, x: i32, y: i32, w: i32, h: i32, r: i32, top: u32, bottom: u32) needs { Win } {
+    let path: u64 = 0
+    if Win.path_new(0,mut path) != 0 { return }
+    defer { let _ = Win.path_free(path) }
+    let d = 2*r
+    let _ = Win.arc(path,x,y,d,d,180.0,90.0)
+    let _ = Win.arc(path,x+w-d,y,d,d,270.0,90.0)
+    let _ = Win.arc(path,x+w-d,y+h-d,d,d,0.0,90.0)
+    let _ = Win.arc(path,x,y+h-d,d,d,90.0,90.0)
+    let _ = Win.seal(path)
+    let brush: u64 = 0
+    if Win.gradient(Size { w: x,h: y },Size { w: x,h: y+h },top,bottom,1,mut brush) == 0 {
+        let _ = Win.paint_path(g,brush,path)
+        let _ = Win.brush_free(brush)
+    }
+}
+
+priv fn symbol_image(key: u32) -> u64 needs { Win } {
+    let image: u64 = 0
+    if Win.canvas(192,192,0,0x000e200b,0,mut image) != 0 { return 0 }
+    let g: u64 = 0
+    if Win.canvas_dc(image,mut g) != 0 {
+        let _ = Win.drop_image(image)
+        return 0
+    }
+    defer { let _ = Win.release_gfx(g) }
+    let _ = Win.antialias(g,4)
+    if key == FILES {
+        gel(g,4,19,84,72,17,0xff81e2ff,0xff248ada)
+        gel(g,4,37,184,136,18,0xff52baff,0xff0062cc)
+        gel(g,14,46,164,104,11,0xffffffff,0xffa6cdfc)
+        gel(g,4,58,184,119,18,0xffecfcff,0xff147edc)
+        gel(g,4,61,184,114,18,0xff88e3ff,0xff248fff)
+    } else if key == LAUNCH {
+        gel(g,5,5,182,182,43,0xffffffff,0xffafbed4)
+        gel(g,8,8,176,175,41,0xfffafbff,0xffe2e8f1)
+        let top: Vec<u32> = [0xffff9967,0xff82e65a,0xff75d3ff,0xff51d6f3,0xfffa8db8,0xffffdd56,0xffcaa2ff,0xffffb746,0xff52e1c9]
+        let bottom: Vec<u32> = [0xfffd3537,0xff10b84c,0xff1165ff,0xff0083b3,0xffec2165,0xfff59217,0xff7942ff,0xffff6636,0xff009a99]
+        for i in 0i32..9 {
+            gel(g,29+(i%3)*48,29+(i/3)*48,38,38,10,top[i.to_u64()],bottom[i.to_u64()])
+        }
+    } else if key == FIND {
+        gel(g,5,5,182,182,43,0xff93e7ff,0xff5b36eb)
+        gel(g,8,8,176,176,41,0xff46c8ff,0xff4534d3)
+        let pen: u64 = 0
+        if Win.pen(0xffffffff,15.0,2,mut pen) == 0 {
+            let _ = Win.ring(g,pen,43,40,84,84)
+            let _ = Win.line(g,pen,115,113,149,148)
+            let _ = Win.pen_free(pen)
+        }
+        gel(g,141,140,16,16,8,0xffffffff,0xffffffff)
+    } else {
+        gel(g,5,5,182,182,43,0xffadbbcc,0xff52637c)
+        gel(g,8,8,176,176,41,0xff5b6a85,0xff162033)
+        gel(g,30,36,132,50,25,0xff193151,0xff455470)
+        gel(g,30,105,132,50,25,0xff49c6ff,0xff2160ff)
+        gel(g,35,40,42,42,21,0xffffffff,0xffdce9fa)
+        gel(g,115,109,42,42,21,0xffffffff,0xffdce9fa)
+    }
+    image
+}
+
+priv fn make_symbols(gfx: u64) -> Vec<u64> needs { Win } {
+    let images: Vec<u64> = []
+    for name in modes() { images.push(if gfx != 0 { symbol_image(name) } else { 0 }) }
+    images
+}
+
+priv fn clear_pins(mut handles: Vec<u64>) needs { Win } {
+    for handle in handles {
+        if handle != 0 { let _ = Win.free_icon(handle) }
+    }
+    handles.clear()
+}
+
+priv fn cache_pins(mut s: Session) needs { Win } {
+    clear_pins(mut s.pin_art)
+    if !enabled(s.bits,PINS) { return }
+    for pin in s.pins {
+        let info = Vec.filled<u64>(87,0)
+        // Request a type icon only. Never resolve a user-supplied link or
+        // reach a remote target from a background paint.
+        let ext = suffix(pin)
+        let path = if ext == "" { "folder" } else { "item.$ext" }
+        let attributes: u32 = if ext == "" { 16 } else { 128 }
+        let result = Win.shell_icon(wide(path),attributes,mut info,696,0x110)
+        s.pin_art.push(if result == 0 { 0 } else { info[0] })
+    }
+}
+
+priv fn release_art(mut s: Session) needs { Win } {
+    clear_pins(mut s.pin_art)
+    for image in s.art { if image != 0 { let _ = Win.drop_image(image) } }
+    if s.gfx != 0 { Win.gfx_end(s.gfx) }
+}
