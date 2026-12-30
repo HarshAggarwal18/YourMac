@@ -15,15 +15,35 @@ pub const LIGHT: u32 = 2048
 pub const LARGE: u32 = 4096
 pub const COMPACT: u32 = 8192
 pub const CLEAR: u32 = 16384
-pub const PAUSE: u32 = 32768
+pub const FILES: u32 = 32768
+pub const FIND: u32 = 65536
+pub const LAUNCH: u32 = 131072
+pub const LOOK: u32 = 262144
+pub const IMAGES: u32 = 524288
+pub const TILES: u32 = 1048576
+pub const GROUPS: u32 = 2097152
+pub const CONTROL: u32 = 4194304
+pub const POWER: u32 = 8388608
+pub const DATE: u32 = 16777216
+pub const AUTOHIDE: u32 = 33554432
+pub const BLEND: u32 = 67108864
+pub const GENIE: u32 = 134217728
+pub const HOT: u32 = 268435456
+pub const PINS: u32 = 536870912
+pub const PAUSE: u32 = 1073741824
 pub const ALL: u32 = PAUSE - 1
-pub const DEFAULTS: u32 = (STAGE - 1) | COMPACT | CLEAR
+pub const CLASSIC: u32 = (STAGE - 1) | COMPACT | CLEAR
+pub const EXTRAS: u32 = FILES | FIND | LAUNCH | LOOK | IMAGES | TILES | GROUPS | CONTROL | POWER | DATE | BLEND | GENIE | PINS
+pub const DEFAULTS: u32 = CLASSIC | EXTRAS
 
 pub fn options() -> Vec<str> {
     ["Dock", "Magnify on hover", "Running indicators", "Menu bar", "Clock",
      "Active window title", "Window overview", "Live overview previews",
      "Overview titles", "Overview animation", "Recent window strip",
-     "Light appearance", "Large icons", "Hide in full screen", "Avoid active window", "Pause Tide"]
+     "Light appearance", "Large icons", "Hide in full screen", "Avoid active window", "Tide Files", "Spotlight search", "App grid", "Quick Look",
+     "Image previews", "Window layouts", "Stage groups", "Control Center",
+     "Battery status", "Date", "Auto-hide dock", "Smooth dock zoom",
+     "Genie for Tide panels", "Upper-left overview corner", "Pinned shortcuts", "Pause Tide"]
 }
 
 pub fn enabled(bits: u32, flag: u32) -> bool {

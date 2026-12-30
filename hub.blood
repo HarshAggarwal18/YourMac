@@ -1,0 +1,265 @@
+namespace tide
+
+priv fn wide(value: str) -> Vec<u16> {
+    let bytes = std.utf16.utf8_to_utf16(value)
+    bytes.push(0)
+    bytes
+}
+
+priv fn modes() -> Vec<u32> { [FILES, LAUNCH, FIND, CONTROL] }
+priv fn pages() -> Vec<str> { ["Files", "Applications", "Search", "Control Center"] }
+
+priv fn controls() -> Vec<Entry> {
+    let names = ["Wi-Fi", "Bluetooth", "Display", "Sound", "Notifications", "Focus", "Battery", "Touchpad", "Background", "Colors", "Themes", "Accessibility", "Screen capture", "Clipboard", "Storage", "Windows Update", "Date and time", "Night light", "Taskbar", "Recycle Bin", "This PC", "All installed apps", "Nearby sharing", "Multiple displays", "Backup", "Microsoft Store", "Mouse", "Printers", "Language"]
+    let paths = ["ms-settings:network-wifi", "ms-settings:bluetooth", "ms-settings:display", "ms-settings:sound", "ms-settings:notifications", "ms-settings:quiethours", "ms-settings:powersleep", "ms-settings:devices-touchpad", "ms-settings:personalization-background", "ms-settings:colors", "ms-settings:themes", "ms-settings:easeofaccess-display", "ms-screenclip:", "ms-settings:clipboard", "ms-settings:storagesense", "ms-settings:windowsupdate", "ms-settings:dateandtime", "ms-settings:nightlight", "ms-settings:taskbar", "shell:RecycleBinFolder", "shell:MyComputerFolder", "shell:AppsFolder", "ms-settings:crossdevice", "ms-settings:display", "ms-settings:backup", "ms-windows-store:", "ms-settings:mousetouchpad", "ms-settings:printers", "ms-settings:regionlanguage"]
+    let result: Vec<Entry> = []
+    for i in 0..names.len() { result.push(Entry { kind: .Action, name: names[i].clone(), path: paths[i].clone() }) }
+    result
+}
+
+priv fn load_page(mut b: Library, bits: u32) needs { Win, std.sys.Fs } {
+    if b.mode == FILES {
+        read_folder(mut b)
+        return
+    }
+    b.items.clear()
+    if b.mode == FIND {
+        b.items.push(Entry { name: "", kind: .Result })
+        for app in list_apps() {
+            b.items.push(Entry { name: app.title.clone(), kind: .Window, id: app.hwnd })
+        }
+    }
+    if b.mode == LAUNCH || (b.mode == FIND && enabled(bits, LAUNCH)) {
+        collect_apps(mut b.items, b.roots)
+        builtin_apps(mut b.items)
+        if b.mode == LAUNCH { b.items.sort_by_key { e => std.text.ascii_lower_str(e.name) } }
+    }
+    if b.mode == CONTROL || (b.mode == FIND && enabled(bits, CONTROL)) {
+        for c in controls() { b.items.push(Entry { name: c.name.clone(), kind: .Action, path: c.path.clone() }) }
+    }
+    if b.mode == FIND && enabled(bits, FILES) {
+        let path = here(b)
+        folder_items(mut b, path)
+    }
+    apply_filter(mut b)
+}
+
+priv fn show_image(dc: u64, area: Rect, path: str) -> bool needs { Win } {
+    let img: u64 = 0
+    if Win.load_image(wide(path), mut img) != 0 { return false }
+    defer { let _ = Win.drop_image(img) }
+    let w: u32 = 0
+    let h: u32 = 0
+    if Win.image_width(img, mut w) != 0 || Win.image_height(img, mut h) != 0 || w == 0 || h == 0 || w.to_u64() * h.to_u64() > 32000000 { return false }
+    let g: u64 = 0
+    if Win.graphics(dc, mut g) != 0 { return false }
+    let a = fit(area, w.to_i32(), h.to_i32())
+    let ok = Win.draw_image(g, img, a.l, a.t, a.width(), a.height()) == 0
+    let _ = Win.release_gfx(g)
+    ok
+}
+
+priv fn quick_look(s: Session, e: Entry, area: Rect) needs { Win, std.sys.Fs } {
+    let dc = s.hub.dc
+    let u = s.style.unit
+    let fg = s.style.fg
+    rounded(dc, area, s.style.card, u)
+    let a = box_at(area.l + 2*u, area.t + 4*u, area.width() - 4*u, area.height() - 8*u)
+    label(dc, box_at(a.l, area.t, a.width(), 4*u), e.name, fg, 0)
+    let meta = std.sys.Fs.lstat(e.path) catch {
+        std.sys.IoError { .. } => {
+            label(dc, a, "No longer available", fg, 1)
+            return
+        }
+    }
+    let info = if e.kind == Kind.Folder { "Folder" } else { "${meta.len} bytes" }
+    label(dc, box_at(a.l, a.b, a.width(), 4*u), "$info   ·   ${e.path}", s.style.accent, 0)
+    if e.kind == Kind.Folder {
+        let entries = std.sys.Fs.list(e.path) ?? []
+        let lines: Vec<str> = []
+        for child in entries {
+            if !s.lib.hidden && (child.hidden || child.name.starts_with(".")) { continue }
+            lines.push(child.name.clone())
+            if lines.len() >= 50 { break }
+        }
+        draw_lines(dc, a, std.text.join(lines, "\n"), fg, u)
+    } else if picture(e.path) {
+        if !enabled(s.bits, IMAGES) || s.gfx == 0 || !(meta.kind is .File) || meta.len > 16777216 || !show_image(dc, a, e.path) {
+            label(dc, a, "Image preview disabled, too large or unsupported", fg, 1)
+        }
+    } else { draw_lines(dc, a, text_preview(e.path), fg, u) }
+}
+
+priv fn draw_lines(dc: u64, a: Rect, value: str, color: u32, u: i32) needs { Win } {
+    let y = a.t
+    for line in value.lines() {
+        if y + 2*u > a.b { break }
+        label(dc, box_at(a.l, y, a.width(), 2*u), line, color, 0)
+        y += 2*u
+    }
+}
+
+@derive(Copy)
+pub struct Layout { u: i32, w: i32, h: i32, x: i32, cols: i32, rows: i32, cw: i32, ch: i32 }
+
+priv fn layout(w: i32, h: i32, unit: i32, icons: bool) -> Layout {
+    let u = std.num.max(6, std.num.min(unit, std.num.min(w / 56, h / 42)))
+    let x = 17*u
+    let cols = if icons { std.num.max(1, (w - x - u) / (11*u)) } else { 1 }
+    let ch = if icons { 8*u } else { 3*u }
+    Layout { u,w,h,x,cols,rows: std.num.max(1, (h - 12*u) / ch), cw: (w - x - u) / cols, ch }
+}
+
+pub fn Layout.capacity(a: Layout) -> u64 { (a.rows*a.cols).to_u64() }
+pub fn Layout.cell(a: Layout, i: u64) -> Rect {
+    let k = i.to_i32()
+    box_at(a.x + k % a.cols * a.cw, 8*a.u + k / a.cols * a.ch, a.cw, a.ch)
+}
+
+priv fn panel_layout(s: Session) -> Layout {
+    layout(s.hub.area.width(), s.hub.area.height(), s.style.unit, s.lib.icons)
+}
+
+priv fn kind_name(e: Entry) -> str {
+    match e.kind {
+        .Folder => "Folder"
+        .File => {
+            let ext = suffix(e.name)
+            if ext == "" { "File" } else { ext }
+        }
+        .Action => "System"
+        .Shortcut => "Application"
+        .Window => "Window"
+        .Result => "Calculator"
+    }
+}
+
+priv fn folder_icon(dc: u64, x: i32, y: i32, w: i32) needs { Win } {
+    rounded(dc, box_at(x, y, w / 2, w / 2), 0xeb9b42, w/6)
+    rounded(dc, box_at(x, y + w / 6, w, w * 5 / 6), 0xffd479, w/6)
+    rounded(dc, box_at(x, y + w / 3, w, w * 2 / 3), 0xf5b247, w/6)
+}
+
+priv fn draw_entry(dc: u64, e: Entry, box: Rect, st: Style, selected: bool, marked: bool, icons: bool, system_icons: bool, u: i32) needs { Win } {
+    if selected { rounded(dc, box, 0xc66b27, u) }
+    let color = if selected { 0xffffff } else { st.fg }
+    let d = if icons { 4*u } else { 2*u }
+    let x = if icons { box.l + (box.width() - d)/2 } else { box.l + u }
+    let y = if icons { box.t + u } else { box.t + u/2 }
+    if e.kind == Kind.Folder {
+        folder_icon(dc, x,y,d)
+    } else if e.kind == Kind.File {
+        rounded(dc, box_at(x+d/8,y,d*3/4,d), 0xf3eee7, d/5)
+        fill(dc, box_at(x+d/4,y+d/3,d/2,d/12), 0xc0afa3)
+        fill(dc, box_at(x+d/4,y+d/2,d/3,d/12), 0xc0afa3)
+    } else if e.kind == Kind.Shortcut && system_icons && native_icon(dc,e.path,x,y,d) {
+        // Windows owns icon selection for Start menu links.
+    } else {
+        let colors: Vec<u32> = [0xb45639,0x835938,0xa54779,0x5254b8,0xbe5338,0x856126]
+        let idx = if e.name == "" { 0 } else { e.name.byte(0).to_u64() % colors.len() }
+        let tile_box = box_at(x,y,d,d)
+        rounded(dc,tile_box,colors[idx],d/2)
+        label(dc,tile_box,initials(e.name),0xffffff,1)
+    }
+    let name = if marked { "*  ${e.name}" } else { e.name.clone() }
+    if icons {
+        label(dc, box_at(box.l+3,box.t+5*u,box.width()-6,3*u), name,color,1)
+    } else {
+        label(dc,box_at(box.l+4*u,box.t,if box.width()<25*u { box.width()-5*u } else { box.width()-16*u },box.height()),name,color,0)
+        if box.width()>=25*u { label(dc,box_at(box.r-11*u,box.t,10*u,box.height()),kind_name(e),color,2) }
+    }
+}
+
+priv fn paint_hub(s: Session) needs { Win, std.sys.Fs } {
+    let b = s.lib
+    let st = s.style
+    let dc = s.hub.dc
+    let a = panel_layout(s)
+    let u = a.u
+    let old = Win.select(dc, st.font)
+    fill(dc,box_at(0,0,a.w,a.h),st.bg)
+    fill(dc,box_at(0,0,a.x-u,a.h),st.card)
+    for i in 0i32..3 {
+        let lights: Vec<u32> = [0x575dff,0x30bdff,0x49c527]
+        rounded(dc,box_at(2*u+2*i*u,3*u/2,u,u),lights[i.to_u64()],u)
+    }
+    label(dc,box_at(9*u,0,6*u,4*u),"Tide",st.fg,2)
+    let titles = pages()
+    let keys = modes()
+    let title = ""
+    for i in 0..keys.len() {
+        let area = box_at(u,(5+i.to_i32()*3)*u,14*u,3*u)
+        if b.mode == keys[i] {
+            rounded(dc,area,st.bg,u)
+            title = titles[i].clone()
+        }
+        if enabled(s.bits,keys[i]) {
+            label(dc,box_at(2*u,area.t,13*u,area.height()),titles[i],if b.mode == keys[i] { st.accent } else { st.fg },0)
+        }
+    }
+    if enabled(s.bits, FILES) {
+        label(dc,box_at(2*u,17*u,12*u,3*u),"LOCATIONS",st.accent,0)
+        let places = locations()
+        for i in 0..places.len() {
+            label(dc,box_at(2*u,(20+i.to_i32()*3)*u,13*u,3*u),places[i],st.fg,0)
+        }
+    }
+    if b.mode == FILES {
+        let controls = ["‹","›","↑"]
+        for i in 0i32..3 { label(dc,box_at(a.x+i*3*u,0,3*u,4*u),controls[i.to_u64()],st.fg,1) }
+        label(dc,box_at(a.x+10*u,0,a.w-a.x-26*u,4*u),here(b),st.fg,0)
+    } else { label(dc,box_at(a.x+u,0,a.w-a.x-17*u,4*u),title,st.fg,0) }
+    label(dc,box_at(a.w-15*u,0,7*u,4*u),"View",st.accent,1)
+    label(dc,box_at(a.w-8*u,0,7*u,4*u),"More",st.accent,1)
+    let search = box_at(a.x,4*u,a.w-a.x-u,3*u)
+    rounded(dc,search,st.card,u)
+    let prompt = if b.editing == 1 { "New folder   ${b.input}|" }
+        else if b.editing == 2 { "Rename   ${b.input}|" }
+        else if b.query != "" { "Search    ${b.query}|" }
+        else if b.mode == FIND { "Search apps, windows, this folder or calculate  7 * 8" }
+        else { "Type to filter" }
+    label(dc,box_at(search.l+u,search.t,search.width()-2*u,search.height()),prompt,st.fg,0)
+    if !b.preview && b.mode == FILES && b.view == 3 && pick(b).is_some() { draw_gallery(s,a) }
+    else if b.preview && pick(b).is_some() {
+        quick_look(s,b.items[b.filtered[b.at]],box_at(a.x,8*u,a.w-a.x-u,a.h-12*u))
+    } else {
+        let body = a
+        if b.mode == FILES && b.view == 2 {
+            draw_columns(s,a)
+            body = column_list(a)
+        }
+        let start = b.at / a.capacity() * a.capacity()
+        let count = std.num.min(a.capacity(), b.filtered.len() - start)
+        for i in 0..count {
+            let e = b.items[b.filtered[start+i]]
+            draw_entry(dc,e,body.cell(i),st,b.at == start+i,b.stars.contains(e.path) || s.pins.contains(e.path),b.icons,extra_enabled(s,SYSTEM_ICONS),u)
+            if b.mode == FILES { tag_dots(dc,b,e,body.cell(i),u) }
+        }
+        if count == 0 {
+            let empty = if b.mode == LAUNCH { "No Start menu shortcuts found" } else if b.query == "" { "No items" } else { "No matches" }
+            label(dc,box_at(a.x,9*u,a.w-a.x,6*u),empty,st.fg,1)
+        }
+    }
+    let index = if b.filtered.len() > 0 { b.at + 1 } else { 0 }
+    let footer = if b.note != "" { b.note.clone() }
+        else if b.preview { "Space   Close preview      ←  →   Browse      Enter   Open" }
+        else if b.editing != 0 { "Enter   Save      Esc   Cancel" }
+        else if b.tag != 0 { "Tag: ${tags()[b.tag-1]}    ·    $index of ${b.filtered.len()}      More to change tag filter" }
+        else if b.mode == FILES { "Tab ${b.tab+1}/${b.tabs.len()}    ·    $index of ${b.filtered.len()}    ·    Space  Preview     Enter  Open     Ctrl+T  New tab" }
+        else { "$index of ${b.filtered.len()}    ·    Enter  Open     Esc  Close" }
+    label(dc,box_at(a.x,a.h-4*u,a.w-a.x-u,4*u),footer,st.accent,0)
+    let _ = Win.select(dc,old)
+    let _ = Win.invalidate(s.hub.id,0,0)
+}
+
+test "browser paging never paints a cell outside the body" {
+    for w in [640i32, 1024i32, 2048i32] {
+        for icons in [true,false] {
+            let a = layout(w,480,12,icons)
+            for i in 0..a.capacity() {
+                let c = a.cell(i)
+                assert c.l >= a.x && c.r <= w && c.b <= a.h-4*a.u
+            }
+        }
+    }
+}

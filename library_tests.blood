@@ -1,0 +1,119 @@
+namespace tide
+
+test "reject paths, devices and invalid characters before filesystem actions" {
+    for bad in ["", ".", "..", "a/b", "x\\y", "NUL.txt", "LPT9", "com1.doc", "aux", "file:stream", "trailing ", "x.", "x?", "COM¹"] {
+        assert !valid_leaf(bad)
+    }
+    assert valid_leaf("budget 2026.csv")
+    assert valid_leaf("à bientôt")
+    assert without_last("Tide🌊") == "Tide"
+}
+
+test "back and forward, tabs and a new history branch" {
+    let b = library("home", "", "")
+    navigate(mut b, "work")
+    travel(mut b, true)
+    assert here(b) == "home"
+    travel(mut b, false)
+    assert here(b) == "work"
+    change_tab(mut b, 1)
+    navigate(mut b, "downloads")
+    change_tab(mut b, 3)
+    assert here(b) == "work"
+    change_tab(mut b, 2)
+    assert here(b) == "downloads" && b.tabs.len() == 1
+    navigate(mut b, "one")
+    travel(mut b, true)
+    navigate(mut b, "two")
+    assert b.forward.len() == 0
+}
+
+test "list and filter real directory entries through a virtual filesystem" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/home/Photos")?
+        std.sys.write_text("/home/hello.txt", "Café")?
+        std.sys.write_text("/home/.hidden", "private")?
+        let b = library("/home", "", "")
+        read_folder(mut b)
+        assert b.items.len() == 2
+        assert b.items[0].kind == Kind.Folder
+        assert text_preview("/home/hello.txt") == "Café"
+        assert picture("folder/IMG.JPEG")
+        b.query = "HEL"
+        apply_filter(mut b)
+        assert b.filtered.len() == 1
+        star(mut b.stars, "/home/hello.txt")
+        b.query = ""
+        b.marked = true
+        apply_filter(mut b)
+        assert b.filtered.len() == 1
+        assert pick(b).is_some()
+        star(mut b.stars, "/home/hello.txt")
+        apply_filter(mut b)
+        assert pick(b).is_none()
+        b.marked = false
+        b.hidden = true
+        read_folder(mut b)
+        assert b.filtered.len() == 3
+        navigate(mut b, "/missing")
+        read_folder(mut b)
+        assert b.note != "" && b.items.len() == 0
+    }
+}
+
+test "app launcher indexes only shortcuts and calculator rejects bad input" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/apps/Tools")?
+        std.sys.write_text("/apps/Tools/Editor.lnk", "")?
+        std.sys.write_text("/apps/bad.exe", "")?
+        let entries: Vec<Entry> = []
+        collect_apps(mut entries, ["/apps"])
+        assert entries.len() == 1 && entries[0].name == "Editor"
+    }
+    assert calc("2 * 3").starts_with("= 6")
+    assert calc("1/0") == ""
+    assert calc("run + me") == ""
+}
+
+test "Windows parent traversal handles drive roots, UNC and mixed legacy pins" {
+    assert std.path.parent_in(.Windows,r"C:\Users\A")? == r"C:\Users"
+    assert std.path.parent_in(.Windows,r"C:\Users")? == "C:\\"
+    assert std.path.parent_in(.Windows,r"\\server\share\docs\notes")? == r"\\server\share\docs"
+    assert std.path.normalize_in(.Windows,r"C:\Users\A/Documents/note.txt") == r"C:\Users\A\Documents\note.txt"
+}
+
+test "file previews refuse binary text, non-text extensions and oversized input" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/data")?
+        std.sys.write_text("/data/gap.txt","a\0b")?
+        std.sys.write_text("/data/sample.exe","hidden")?
+        std.sys.Fs.write("/data/large.txt",Vec.filled<u8>(262145,65))?
+        assert text_preview("/data/gap.txt").contains("Binary")
+        assert text_preview("/data/sample.exe").contains("default app")
+        assert text_preview("/data/large.txt").contains("256 KiB")
+    }
+}
+
+test "settings actions stay paired with local Windows targets" {
+    let items = controls()
+    assert items.len() == 29
+    let names = Set.new<str>()
+    for e in items {
+        assert e.kind == Kind.Action
+        assert names.insert(e.name.clone())
+        assert e.path.starts_with("ms-settings:") || e.path.starts_with("shell:") || e.path == "ms-screenclip:" || e.path == "ms-windows-store:"
+        if e.name == "Windows Update" { assert e.path == "ms-settings:windowsupdate" }
+    }
+}
+
+test "gallery filenames retain multi-byte characters and the tab limit is enforced" {
+    let b = library("A","","")
+    for _ in 0..15 { change_tab(mut b,1) }
+    assert b.tabs.len() == 8 && b.tab == 7
+    for _ in 0..15 { change_tab(mut b,2) }
+    assert b.tabs.len() == 1 && b.tab == 0
+    b.items.push(Entry { name: "海.jpg",kind: .File,path: "海.jpg" })
+    b.query = "海"
+    apply_filter(mut b)
+    assert b.filtered.len() == 1
+}

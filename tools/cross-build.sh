@@ -18,4 +18,4 @@ __chkstk: jmp ___chkstk_ms
 _fltused: .long 0x9875
 ASM
 x86_64-w64-mingw32-clang -mwindows -Wl,--gc-sections -o "$out/Tide.exe" *.o blood0.res \
-    -luser32 -lgdi32 -ldwmapi -lshell32 -lws2_32 -lbcrypt -ladvapi32 -lole32 -lntdll -luserenv -lsynchronization
+    -luser32 -lgdi32 -ldwmapi -lshell32 -lgdiplus -lws2_32 -lbcrypt -ladvapi32 -lole32 -lntdll -luserenv -lsynchronization

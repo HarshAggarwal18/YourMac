@@ -1,0 +1,179 @@
+namespace tide
+
+@repr(C) @derive(Copy)
+priv struct Monitor { size: u32 = 40, screen: Rect = Rect {}, work: Rect = Rect {}, flags: u32 = 0 }
+
+priv fn builtin_apps(mut entries: Vec<Entry>) needs { Win, std.sys.Fs } {
+    let buf = Vec.filled<u16>(512,0)
+    let n = Win.system_dir(mut buf,512)
+    if n == 0 || n >= 512 { return }
+    let system = std.utf16.utf16_to_utf8_lossy(buf[0..n.to_u64()])
+    let files = ["notepad.exe","calc.exe","mspaint.exe","taskmgr.exe","charmap.exe","magnify.exe","SnippingTool.exe","mstsc.exe"]
+    let names = ["Notepad","Calculator","Paint","Task Manager","Character Map","Magnifier","Snipping Tool","Remote Desktop"]
+    for i in 0..files.len() {
+        let path = std.path.join_in(std.path.host_flavor(),system,files[i])
+        if !(std.sys.Fs.exists(path) ?? false) { continue }
+        let duplicate = false
+        for e in entries {
+            if e.kind == Kind.Shortcut && e.name == names[i] { duplicate = true }
+        }
+        if !duplicate { entries.push(Entry { name: names[i].clone(), kind: .Shortcut, path: move path }) }
+    }
+}
+
+priv fn native_icon(dc: u64, path: str, x: i32, y: i32, d: i32) -> bool needs { Win } {
+    let info = Vec.filled<u64>(87,0)
+    if Win.shell_icon(wide(path),0,mut info,696,0x100) == 0 || info[0] == 0 { return false }
+    let ok = Win.draw_icon(dc,x,y,info[0],d,d,0,0,3) != 0
+    let _ = Win.free_icon(info[0])
+    ok
+}
+
+priv fn reveal_in_explorer(path: str) needs { Win } {
+    let item: u64 = 0
+    if Win.shell_path(wide(path),0,mut item,0,0) == 0 && item != 0 {
+        let ok = Win.reveal_item(item,0,0,0)
+        Win.release_mem(item)
+        if ok == 0 { return }
+    }
+    launch(std.path.parent_in(std.path.host_flavor(),path) ?? "")
+}
+
+priv fn visit(mut s: Session, path: str) needs { std.sys.Fs } {
+    navigate(mut s.lib,path)
+    s.lib.mode = FILES
+    reset_filter(mut s.lib)
+    read_folder(mut s.lib)
+}
+
+priv fn drive_menu(mut s: Session) needs { Win, std.sys.Fs } {
+    let mask = Win.drives()
+    let letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    let menu = Win.menu()
+    let paths: Vec<str> = []
+    let flag: u32 = 1
+    for i in 0u64..26 {
+        if (mask & flag) != 0 {
+            let root = "${letters[i..i+1]}:\\"
+            paths.push(root.clone())
+            add_item(menu,paths.len(),0,root)
+        }
+        flag *= 2
+    }
+    let cmd = popup(menu,s.hub.id)
+    if cmd > 0 && cmd.to_u64() <= paths.len() {
+        let path = paths[cmd.to_u64()-1].clone()
+        visit(mut s,path)
+    }
+}
+
+priv fn view_menu(mut s: Session) needs { Win } {
+    let menu = Win.menu()
+    let names = ["List","Icons","Columns","Gallery"]
+    let n: u64 = if s.lib.mode == FILES { 4 } else { 2 }
+    for i in 0..n {
+        if i == 3 && !enabled(s.bits,LOOK) { continue }
+        let checked = if i == 0 { !s.lib.icons && s.lib.view == 0 } else if i == 1 { s.lib.icons } else { i == s.lib.view }
+        add_item(menu,i+1,if checked { 8 } else { 0 },names[i])
+    }
+    let cmd = popup(menu,s.hub.id)
+    if cmd > 0 {
+        s.lib.icons = cmd == 2
+        s.lib.view = if cmd > 2 { cmd.to_u64()-1 } else { 0 }
+        s.lib.preview = false
+    }
+}
+
+priv fn ancestors(path: str) -> Vec<str> {
+    let paths: Vec<str> = []
+    let next = path.clone()
+    while next != "" && paths.len() < 12 {
+        paths.push(next.clone())
+        let parent = std.path.parent_in(std.path.host_flavor(),next) ?? ""
+        if parent == next { break }
+        next = move parent
+    }
+    paths.reverse()
+    paths
+}
+
+priv fn column_bounds(a: Layout) -> Rect {
+    box_at(a.x,8*a.u,(a.w-a.x-a.u)/4,a.h-12*a.u)
+}
+
+priv fn detail_bounds(a: Layout) -> Rect {
+    let width = (a.w-a.x-a.u)/3
+    box_at(a.w-a.u-width,8*a.u,width,a.h-12*a.u)
+}
+
+priv fn column_list(a: Layout) -> Layout {
+    let p = column_bounds(a)
+    let d = detail_bounds(a)
+    Layout { u: a.u,w: a.w,h: a.h,x: p.r+a.u,cols: 1,rows: a.rows,cw: d.l-p.r-2*a.u,ch: 3*a.u }
+}
+
+priv fn draw_columns(s: Session, a: Layout) needs { Win, std.sys.Fs } {
+    let dc = s.hub.dc
+    let fg = s.style.fg
+    let u = a.u
+    let paths = ancestors(here(s.lib))
+    let p = column_bounds(a)
+    let d = detail_bounds(a)
+    rounded(dc,p,s.style.card,u)
+    rounded(dc,d,s.style.card,u)
+    let start = paths.len()-std.num.min(a.rows.to_u64(),paths.len())
+    for i in start..paths.len() {
+        let name = std.path.file_name_in(std.path.host_flavor(),paths[i]) ?? paths[i].clone()
+        label(dc,box_at(p.l+u,p.t+(i-start).to_i32()*3*u,p.width()-2*u,3*u),name,if i+1 == paths.len() { s.style.accent } else { fg },0)
+    }
+    let .Some(i) = pick(s.lib) else { return }
+    let e = s.lib.items[i]
+    let x = d.l+u
+    let w = d.width()-2*u
+    label(dc,box_at(x,d.t,w,3*u),e.name,s.style.accent,0)
+    if e.kind == Kind.Folder {
+        let entries = std.sys.Fs.list(e.path) ?? []
+        let lines: Vec<str> = []
+        for child in entries {
+            if !s.lib.hidden && (child.hidden || child.name.starts_with(".")) { continue }
+            lines.push(child.name.clone())
+            if lines.len() >= 30 { break }
+        }
+        draw_lines(dc,box_at(x,d.t+4*u,w,d.height()-4*u),std.text.join(lines,"\n"),fg,u)
+    } else {
+        let meta = std.sys.Fs.lstat(e.path) catch { std.sys.IoError { .. } => { return } }
+        draw_lines(dc,box_at(x,d.t+4*u,w,d.height()-4*u),"${kind_name(e)}\n${meta.len} bytes\n\nSpace for preview",fg,u)
+    }
+}
+
+priv fn draw_gallery(s: Session, a: Layout) needs { Win, std.sys.Fs } {
+    let .Some(i) = pick(s.lib) else { return }
+    let u = a.u
+    quick_look(s,s.lib.items[i],box_at(a.x,8*u,a.w-a.x-u,a.h-20*u))
+    let first = s.lib.at / 5 * 5
+    let w = (a.w-a.x-u)/5
+    for j in first..std.num.min(first+5,s.lib.filtered.len()) {
+        let box = box_at(a.x+(j-first).to_i32()*w,a.h-12*u,w,8*u)
+        draw_entry(s.hub.dc,s.lib.items[s.lib.filtered[j]],box,s.style,j == s.lib.at,false,true,false,u)
+    }
+}
+
+priv fn select_column(mut s: Session, a: Layout, x: i32, y: i32) -> bool needs { std.sys.Fs } {
+    let p = column_bounds(a)
+    if !p.hit(x,y) { return false }
+    let paths = ancestors(here(s.lib))
+    let start = paths.len()-std.num.min(a.rows.to_u64(),paths.len())
+    let i = start+((y-p.t)/(3*a.u)).to_u64()
+    if i < paths.len() { visit(mut s,paths[i]) }
+    true
+}
+
+test "column panes are disjoint and ancestry is bounded" {
+    let paths = ancestors(std.path.join_in(std.path.host_flavor(),"one","two"))
+    assert paths.len() >= 2 && paths.len() <= 12
+    let a = layout(940,600,12,false)
+    let left = column_bounds(a)
+    let mid = column_list(a).cell(0)
+    let right = detail_bounds(a)
+    assert left.r < mid.l && mid.r < right.l
+}

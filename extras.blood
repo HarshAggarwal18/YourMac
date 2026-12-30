@@ -1,0 +1,123 @@
+namespace tide
+
+priv fn tags() -> Vec<str> { ["Red","Orange","Yellow","Green","Blue","Purple","Gray"] }
+
+priv fn tag_menu(menu: u64, b: Library) needs { Win } {
+    let assign = Win.menu()
+    let filter = Win.menu()
+    let names = tags()
+    let current = if pick(b) is .Some(i) { b.items[i].path.clone() } else { "" }
+    add_item(filter,50,if b.tag == 0 { 8 } else { 0 },"Any color")
+    for i in 0..names.len() {
+        add_item(assign,40+i,if b.tags[i].contains(current) { 8 } else { 0 },names[i])
+        add_item(filter,51+i,if b.tag == i+1 { 8 } else { 0 },names[i])
+    }
+    add_item(menu,assign,16,"Tag selected item")
+    add_item(menu,filter,16,"Filter by tag")
+}
+
+priv fn tag_dots(dc: u64, b: Library, e: Entry, box: Rect, u: i32) needs { Win } {
+    let colors: Vec<u32> = [0x5054ff,0x328bff,0x33d5ff,0x61c94d,0xff9d48,0xdf70bd,0xa39e99]
+    let n: i32 = 0
+    for i in 0..colors.len() {
+        if b.tags[i].contains(e.path) {
+            let d = std.num.max(4,u*2/3)
+            rounded(dc,box_at(box.r-u-n*d,box.t+u/2,d,d),colors[i],d)
+            n += 1
+        }
+    }
+}
+
+priv fn stack(mut s: Session, path: str) needs { Win, std.sys.Fs } {
+    let entries = std.sys.Fs.list(path) catch {
+        std.sys.IoError { .. } => { launch(path)
+            return
+        }
+    }
+    let menu = Win.menu()
+    add_item(menu,1,0,"Browse in Tide Files")
+    add_item(menu,2,0,"Open in Explorer")
+    add_item(menu,0,0x800,"")
+    let visible: Vec<u64> = []
+    for i in 0..entries.len() {
+        let e = entries[i]
+        if e.hidden || e.name.starts_with(".") { continue }
+        if visible.len() == 18 { add_item(menu,1,0,"Show all…")
+            break
+        }
+        let prefix = if e.kind is .Dir { "Folder    " } else { "" }
+        let title = e.name.replace("&","&&")
+        visible.push(i)
+        add_item(menu,visible.len()+2,0,"$prefix$title")
+    }
+    let id = popup(menu,s.dock.id)
+    if id == 0 { return }
+    if id == 2 { launch(path)
+        return
+    }
+    let folder = path.clone()
+    if id >= 3 && id.to_u64() <= visible.len()+2 {
+        let e = entries[visible[id.to_u64()-3]]
+        folder = std.path.join_in(.Windows,path,e.name)
+        if !(e.kind is .Dir) { launch(folder)
+            return
+        }
+    }
+    navigate(mut s.lib,folder)
+    show_page(mut s,FILES)
+}
+
+priv fn pin_action(mut s: Session, index: u64) needs { Win, std.sys.Fs } {
+    let path = s.pins[index].clone()
+    if enabled(s.bits,FILES) {
+        let item = std.sys.Fs.stat(path) catch {
+            std.sys.IoError { .. } => {
+                let _ = Win.alert(0,c"The pinned item is unavailable.",c"Tide",48)
+                return
+            }
+        }
+        if item.kind is .Dir { stack(mut s,path)
+            return
+        }
+    }
+    launch(path)
+}
+
+// No hotkeys, external windows or preference writes in test mode.
+// Exercise a real DWM thumbnail between two temporary Tide-owned windows.
+priv fn self_check(mut s: Session) -> u8 needs { Win } {
+    if s.gfx == 0 { return 11 }
+    if !prepare(mut s.bar,box_at(10,10,300,180),0) { return 12 }
+    if !prepare(mut s.view,box_at(330,10,300,180),0) { return 13 }
+    fill(s.bar.dc,box_at(0,0,300,180),0x513528)
+    label(s.bar.dc,box_at(0,0,300,180),"Tide",0xffffff,1)
+    present(s.bar)
+    present(s.view)
+    if Win.visible(s.bar.id) == 0 || Win.visible(s.view.id) == 0 { return 14 }
+    let thumb: u64 = 0
+    if Win.attach(s.view.id,s.bar.id,mut thumb) != 0 || thumb == 0 { return 20 }
+    defer { let _ = Win.detach(thumb) }
+    let size = Size {}
+    if Win.dimensions(thumb,mut size) != 0 || size.w <= 0 || size.h <= 0 { return 21 }
+    let dst = fit(box_at(5,5,290,170),size.w,size.h)
+    if Win.update(thumb,Thumbnail { dst }) != 0 { return 22 }
+    0
+}
+
+test "multiple color tags filter independently in the current folder" {
+    let b = library("home","","")
+    b.items.push(Entry { name: "notes",kind: .File,path: "notes" })
+    b.items.push(Entry { name: "ideas",kind: .File,path: "ideas" })
+    star(mut b.tags[0],"notes")
+    star(mut b.tags[2],"notes")
+    star(mut b.tags[0],"ideas")
+    b.tag = 1
+    apply_filter(mut b)
+    assert b.filtered.len() == 2
+    b.tag = 3
+    apply_filter(mut b)
+    assert b.filtered.len() == 1
+    star(mut b.tags[2],"notes")
+    apply_filter(mut b)
+    assert b.filtered.len() == 0
+}

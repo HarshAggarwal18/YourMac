@@ -1,0 +1,203 @@
+namespace tide
+
+priv const CALENDAR: u32 = 1
+priv const RESOURCES: u32 = 2
+priv const PEEK: u32 = 4
+priv const FOLLOW: u32 = 8
+priv const TRANSLUCENT: u32 = 16
+priv const APP_VIEW: u32 = 32
+priv const SYSTEM_ICONS: u32 = 64
+priv const LEFT: u32 = 128
+priv const RIGHT: u32 = 256
+priv const MINT: u32 = 512
+priv const VIOLET: u32 = 1024
+priv const EXTRA_DEFAULT: u32 = CALENDAR | RESOURCES | PEEK | FOLLOW | APP_VIEW | SYSTEM_ICONS
+
+priv fn extra_enabled(s: Session, key: u32) -> bool { (s.bits & PAUSE) == 0 && (s.extras & key) != 0 }
+
+priv fn valid_extras(n: u32) -> bool {
+    n < 2048 && (n & (LEFT | RIGHT)) != (LEFT | RIGHT) && (n & (MINT | VIOLET)) != (MINT | VIOLET)
+}
+
+priv fn read_extras(base: str) -> u32 needs { std.sys.Fs } {
+    if base == "" { return EXTRA_DEFAULT }
+    let t = read_small(std.path.join_in(.Windows,base,"Tide-desktop.txt"),64)
+    let n = std.num.parse_u64(t.trim()) ?? EXTRA_DEFAULT.to_u64()
+    if n > 2047 || !valid_extras(n.to_u32()) { return EXTRA_DEFAULT }
+    n.to_u32()
+}
+
+priv fn add_switches(menu: u64, n: u32) needs { Win } {
+    let widgets = Win.menu()
+    let names = ["Calendar","Resource meters","Dock previews","Follow active display","Translucent bars","Shift-click app overview","Start menu icons"]
+    let bit: u32 = 1
+    for i in 0..names.len() {
+        add_item(widgets,300+i,if (n & bit) != 0 { 8 } else { 0 },names[i])
+        bit *= 2
+    }
+    add_item(widgets,0,0x800,"")
+    let opts = ["Dock at bottom","Dock on left","Dock on right","Blue accent","Mint accent","Violet accent"]
+    let flags: Vec<u32> = [0,LEFT,RIGHT,0,MINT,VIOLET]
+    for i in 0..opts.len() {
+        if i == 3 { add_item(widgets,0,0x800,"") }
+        let mask = if i < 3 { LEFT | RIGHT } else { MINT | VIOLET }
+        add_item(widgets,310+i,if (n & mask) == flags[i] { 8 } else { 0 },opts[i])
+    }
+    add_item(menu,widgets,16,"Desktop and widgets")
+}
+
+priv fn switch_extra(n: u32, cmd: i32) -> u32 {
+    if cmd >= 300 && cmd <= 306 {
+        let bit: u32 = 1
+        for _ in 300..cmd { bit *= 2 }
+        return n ^ bit
+    }
+    if cmd >= 310 && cmd <= 315 {
+        let flags: Vec<u32> = [0,LEFT,RIGHT,0,MINT,VIOLET]
+        let mask = if cmd < 313 { LEFT | RIGHT } else { MINT | VIOLET }
+        return (n & (2047 ^ mask)) | flags[(cmd-310).to_u64()]
+    }
+    n
+}
+
+priv fn apply_style(mut s: Session) needs { Win } {
+    s.style = style(s.bits,s.style.font)
+    if extra_enabled(s,MINT) { s.style.accent = if enabled(s.bits,LIGHT) { 0x686600 } else { 0xc6ed7e } }
+    if extra_enabled(s,VIOLET) { s.style.accent = if enabled(s.bits,LIGHT) { 0xaa3591 } else { 0xffaff0 } }
+    for hwnd in [s.bar.id,s.dock.id,s.strip.id] {
+        if extra_enabled(s,TRANSLUCENT) {
+            let _ = Win.set(hwnd,-20,0x80080)
+            let _ = Win.opacity(hwnd,0,230,2)
+        } else { let _ = Win.set(hwnd,-20,0x80) }
+    }
+}
+
+@repr(C) @derive(Copy)
+priv struct Memory {
+    len: u32 = 64, used: u32 = 0, total: u64 = 0, available: u64 = 0,
+    pages: u64 = 0, free_pages: u64 = 0, virt: u64 = 0, free_virtual: u64 = 0, extended: u64 = 0
+}
+
+priv fn meter(dc: u64, st: Style, y: i32, title: str, value: u32) needs { Win } {
+    let u = st.unit
+    let amount = std.num.min(value,100)
+    label(dc,box_at(2*u,y,24*u,3*u),title,st.fg,0)
+    label(dc,box_at(25*u,y,6*u,3*u),"$amount%",st.accent,2)
+    rounded(dc,box_at(2*u,y+3*u,29*u,u/2),st.card,u/2)
+    if amount > 0 { rounded(dc,box_at(2*u,y+3*u,29*u*amount.to_i32()/100,u/2),st.accent,u/2) }
+}
+
+priv fn paint_today(mut s: Session) needs { Win } {
+    let st = s.style
+    let u = st.unit
+    let calendar = extra_enabled(s,CALENDAR)
+    let meters = extra_enabled(s,RESOURCES)
+    if !calendar && !meters { return }
+    let height = (if calendar { 28 } else { 0 })+(if meters { 12 } else { 0 })+2
+    if !prepare(mut s.today,box_at(s.work.r-34*u,s.work.t+4*u,33*u,height*u),2*u) { return }
+    let dc = s.today.dc
+    let old = Win.select(dc,st.font)
+    fill(dc,box_at(0,0,33*u,height*u),st.bg)
+    if calendar {
+        let t = LocalTime {}
+        Win.now(mut t)
+        let number = t.month.to_u8()
+        if std.time.Month.check(number) is .Some(month) {
+            let n = std.time.days_in_month(t.year.to_i32(),month)
+            let name = std.time.month_long(month)
+            label(dc,box_at(2*u,u,29*u,3*u),"$name ${t.year}",st.accent,0)
+            let days = ["Su","Mo","Tu","We","Th","Fr","Sa"]
+            for i in 0i32..7 {
+                label(dc,box_at(2*u+4*i*u,5*u,4*u,3*u),days[i.to_u64()],st.fg,1)
+            }
+            let offset = (t.weekday.to_i32()+36-t.day.to_i32())%7
+            for d in 1i32..=n.to_i32() {
+                let cell = d-1+offset
+                let a = box_at((2+4*(cell%7))*u,(8+3*(cell/7))*u,4*u,3*u)
+                let current = d == t.day.to_i32()
+                if current { rounded(dc,a,0xc66b27,3*u) }
+                label(dc,a,"$d",if current { 0xffffff } else { st.fg },1)
+            }
+        }
+    }
+    if meters {
+        let y = if calendar { 28*u } else { u }
+        let memory = Memory {}
+        if Win.memory(mut memory) != 0 { meter(dc,st,y,"Memory in use",memory.used) }
+        let free: u64 = 0
+        let total: u64 = 0
+        if Win.disk(wide(s.lib.home),mut free,mut total,0) != 0 && total > 0 && free <= total {
+            let pct = 100.0*(total-free).to_f64()/total.to_f64()
+            meter(dc,st,y+6*u,"Home drive in use",pct.to_u32())
+        }
+    }
+    let _ = Win.select(dc,old)
+    present(s.today)
+}
+
+priv fn dismiss_peek(mut s: Session) needs { Win } {
+    let _ = Win.kill(s.bar.id,7)
+    if s.peek_id != 0 { let _ = Win.detach(s.peek_id)
+        s.peek_id = 0
+    }
+    if s.peek.dc != 0 { let _ = Win.show(s.peek.id,0)
+        clear_buffer(mut s.peek)
+    }
+}
+
+priv fn dock_peek(mut s: Session) needs { Win } {
+    dismiss_peek(mut s)
+    if s.hover < 0 || !extra_enabled(s,PEEK) || Win.visible(s.dock.id) == 0 { return }
+    let u = s.style.unit
+    let count = if enabled(s.bits,PINS) { s.pins.len().to_i32() } else { 0 }
+    let name = "Files"
+    let hwnd: u64 = 0
+    if s.hover > count {
+        let i = (s.hover-count-1).to_u64()
+        if i >= s.apps.len() { return }
+        hwnd = s.apps[i].hwnd
+        name = if enabled(s.bits,LABELS) { s.apps[i].title.clone() } else { "Window" }
+    } else if s.hover > 0 {
+        name = std.path.file_name_in(.Windows,s.pins[(s.hover-1).to_u64()]) ?? "Pinned"
+    }
+    let thumb: u64 = 0
+    let live = hwnd != 0 && enabled(s.bits,LIVE) && Win.attach(s.peek.id,hwnd,mut thumb) == 0
+    let w = 21*u
+    let h = if live { 16*u } else { 3*u }
+    let side = extra_enabled(s,LEFT | RIGHT)
+    let center = u/2+s.hover*step(s)+step(s)/2
+    let x = if extra_enabled(s,LEFT) { s.dock.area.r+u } else if side { s.dock.area.l-u-w } else { s.dock.area.l+center-w/2 }
+    let y = if side { s.dock.area.t+center-h/2 } else { s.dock.area.t-u-h }
+    let left = std.num.max(s.work.l,std.num.min(x,s.work.r-w))
+    let top = std.num.max(s.work.t,std.num.min(y,s.work.b-h))
+    if live { s.peek_id = thumb }
+    if !prepare(mut s.peek,box_at(left,top,w,h),u) { dismiss_peek(mut s)
+        return
+    }
+    let dc = s.peek.dc
+    let old = Win.select(dc,s.style.font)
+    fill(dc,box_at(0,0,w,h),s.style.card)
+    label(dc,box_at(u,h-3*u,w-2*u,3*u),name,s.style.fg,1)
+    let _ = Win.select(dc,old)
+    present(s.peek)
+    if live {
+        let size = Size {}
+        let _ = Win.dimensions(thumb,mut size)
+        let dst = fit(box_at(u,u,w-2*u,h-4*u),size.w,size.h)
+        let _ = Win.update(thumb,Thumbnail { dst })
+    }
+}
+
+test "dock edges and accents remain mutually exclusive" {
+    let n = EXTRA_DEFAULT
+    for i in 300i32..307 {
+        assert switch_extra(switch_extra(n,i),i) == n
+    }
+    for i in 310i32..316 {
+        n = switch_extra(n,i)
+        assert valid_extras(n)
+    }
+    assert (n & LEFT) == 0 && (n & RIGHT) != 0
+    assert (n & VIOLET) != 0 && (n & MINT) == 0
+    assert !valid_extras(LEFT|RIGHT)
+}

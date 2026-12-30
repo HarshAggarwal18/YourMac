@@ -9,10 +9,10 @@ test "all switches are independent and pause is reversible" {
         assert !enabled(ALL | PAUSE, bit)
         assert decode("$off") == off
         assert (off ^ bit) == ALL
-        bit *= 2
+        if bit < PAUSE { bit *= 2 }
     }
-    assert bit == PAUSE * 2
-    assert decode("65536") == DEFAULTS
+    assert bit == PAUSE && names.len() == 31
+    assert decode("2147483648") == DEFAULTS
     assert decode("broken") == DEFAULTS
     assert decode("0") == 0
 }

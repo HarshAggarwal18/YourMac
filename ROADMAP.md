@@ -7,7 +7,7 @@ before claiming visual parity. Keep the Start menu, Win+Tab, Snap and the
 taskbar available. The user's working windows remain owned by their apps.
 
 This is a design inventory. Each semicolon-separated item is a proposed
-individual switch or setting. See README for what actually runs today.
+individual switch or setting. See FEATURES.md for implementation status and README.md for controls.
 
 | Surface | Controls | How to build it and where it stops |
 |---|---|---|

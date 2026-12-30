@@ -1,0 +1,240 @@
+namespace tide
+
+// All entries are derived from directory listings, live windows or fixed local actions.
+// No search string is ever passed to a command interpreter.
+@derive(Copy, Eq)
+priv enum Kind { Folder, File, Shortcut, Window, Action, Result }
+
+priv struct Entry {
+    name: str
+    path: str = ""
+    kind: Kind
+    id: u64 = 0
+}
+
+priv struct Library {
+    home: str
+    roots: Vec<str>
+    tabs: Vec<str>
+    tab: u64 = 0
+    mode: u32 = FILES
+    items: Vec<Entry>
+    filtered: Vec<u64>
+    query: str = ""
+    note: str = ""
+    at: u64 = 0
+    icons: bool = false
+    view: u64 = 0
+    hidden: bool = false
+    reverse: bool = false
+    sort_kind: bool = false
+    preview: bool = false
+    editing: u32 = 0
+    input: str = ""
+    copied: str = ""
+    move_file: bool = false
+    last_click: u64 = 0
+    previous: Vec<str>
+    forward: Vec<str>
+    stars: Vec<str>
+    marked: bool = false
+    tags: Vec<Vec<str>>
+    tag: u64 = 0
+    pending: u16 = 0
+}
+
+priv fn library(home: str, appdata: str, common: str) -> Library {
+    let roots: Vec<str> = []
+    for base in [appdata.clone(), common.clone()] {
+        if base != "" { roots.push(std.path.join_in(std.path.host_flavor(),base, r"Microsoft\Windows\Start Menu\Programs")) }
+    }
+    Library { home: home.clone(), roots: move roots, tabs: [home.clone()], items: [], filtered: [], previous: [], forward: [], stars: [], tags: [[],[],[],[],[],[],[]] }
+}
+
+priv fn locations() -> Vec<str> {
+    ["Home", "Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos"]
+}
+
+priv fn here(b: Library) -> str { b.tabs[b.tab].clone() }
+
+priv fn reset_filter(mut b: Library) {
+    b.query = ""
+    b.note = ""
+    b.at = 0
+    b.last_click = 0
+    b.editing = 0
+    b.pending = 0
+    b.preview = false
+    b.marked = false
+    b.tag = 0
+}
+
+priv fn navigate(mut b: Library, path: str) {
+    if path == "" || path == b.tabs[b.tab] { return }
+    if b.previous.len() >= 64 { let _ = b.previous.try_remove(0) }
+    b.previous.push(b.tabs[b.tab].clone())
+    b.forward.clear()
+    b.tabs[b.tab] = path.clone()
+    reset_filter(mut b)
+}
+
+priv fn travel(mut b: Library, back: bool) {
+    let next = if back { b.previous.pop() ?? "" } else { b.forward.pop() ?? "" }
+    if next == "" { return }
+    if back { b.forward.push(b.tabs[b.tab].clone()) } else { b.previous.push(b.tabs[b.tab].clone()) }
+    b.tabs[b.tab] = move next
+    reset_filter(mut b)
+}
+
+priv fn change_tab(mut b: Library, action: u32) {
+    if action == 1 && b.tabs.len() < 8 {
+        let path = here(b)
+        b.tabs.push(move path)
+        b.tab = b.tabs.len() - 1
+    } else if action == 2 && b.tabs.len() > 1 {
+        let _ = b.tabs.try_remove(b.tab)
+        b.tab = std.num.min(b.tab, b.tabs.len() - 1)
+    } else if action == 3 { b.tab = (b.tab + 1) % b.tabs.len() }
+    b.previous.clear()
+    b.forward.clear()
+    reset_filter(mut b)
+}
+
+priv fn valid_leaf(name: str) -> bool {
+    if name == "" || name.len() > 240 || name.ends_with(".") || name.ends_with(" ") { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if c < 32 || c == 34 || c == 42 || c == 47 || c == 58 || c == 60 || c == 62 || c == 63 || c == 92 || c == 124 { return false }
+    }
+    let base = std.text.ascii_lower_str(name.split(".")[0].trim())
+    if base == "con" || base == "prn" || base == "aux" || base == "nul" || base == "conin$" || base == "conout$" { return false }
+    if base.starts_with("com") || base.starts_with("lpt") {
+        let digit = base[3..base.len()]
+        if digit == "¹" || digit == "²" || digit == "³" || (digit.len() == 1 && digit.byte(0) >= 48 && digit.byte(0) <= 57) { return false }
+    }
+    true
+}
+
+priv fn without_last(value: str) -> str {
+    if value == "" { return "" }
+    value[0..value.floor_char_boundary(value.len() - 1)].clone()
+}
+
+priv fn suffix(path: str) -> str {
+    std.text.ascii_lower_str(std.path.extension_in(std.path.host_flavor(),path) ?? "")
+}
+
+priv fn picture(path: str) -> bool {
+    match suffix(path) {
+        "png" | "jpg" | "jpeg" | "gif" | "bmp" => true
+        _ => false
+    }
+}
+
+priv fn text_preview(path: str) -> str needs { std.sys.Fs } {
+    match suffix(path) {
+        "txt" | "md" | "csv" | "json" | "log" | "ini" | "xml" | "html" | "css" | "js" | "py" | "blood" | "toml" | "yaml" | "rs" | "ts" | "c" | "cpp" => {}
+        _ => { return "Use Open to view this file in its default app." }
+    }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 262144) catch {
+        std.sys.IoError { .. } => { return "Text preview unavailable or larger than 256 KiB." }
+    }
+    let text = bytes.to_str() ?? "Text preview requires UTF-8."
+    if text.contains("\0") { return "Binary data cannot be displayed." }
+    text[0..text.floor_char_boundary(std.num.min(4096, text.len()))].clone()
+}
+
+priv fn calc(query: str) -> str {
+    for op in ["+", "-", "*", "/"] {
+        let parts = query.split(op)
+        if parts.len() == 2 {
+            let a = std.num.parse_f64(parts[0].trim()) catch { std.Malformed { .. } => { return "" } }
+            let b = std.num.parse_f64(parts[1].trim()) catch { std.Malformed { .. } => { return "" } }
+            if op == "/" && b == 0.0 { return "" }
+            let answer = match op { "+" => a + b, "-" => a - b, "*" => a * b, _ => a / b }
+            if answer.is_finite() { return "= $answer" }
+        }
+    }
+    ""
+}
+
+priv fn collect_apps(mut items: Vec<Entry>, roots: Vec<str>) needs { std.sys.Fs } {
+    let queue = roots.clone()
+    let i: u64 = 0
+    while i < queue.len() && i < 128 && items.len() < 4096 {
+        let folder = queue[i].clone()
+        i += 1
+        let entries = std.sys.Fs.list(folder) ?? []
+        for e in entries {
+            if e.hidden || items.len() >= 4096 { continue }
+            let path = std.path.join_in(std.path.host_flavor(),folder, e.name)
+            if e.kind is .Dir && queue.len() < 128 {
+                queue.push(move path)
+            } else if e.kind is .File && suffix(e.name) == "lnk" && e.name.len() > 4 {
+                items.push(Entry { name: e.name[0..e.name.len() - 4].clone(), kind: .Shortcut, path: move path })
+            }
+        }
+    }
+}
+
+priv fn folder_items(mut b: Library, path: str) needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list(path) catch {
+        std.sys.IoError { .. } => {
+            b.note = "Folder unavailable. Check the location or access rights."
+            return
+        }
+    }
+    for e in entries {
+        if !b.hidden && (e.hidden || e.name.starts_with(".")) { continue }
+        let path_name = std.path.join_in(std.path.host_flavor(),path, e.name)
+        b.items.push(Entry { name: e.name.clone(), kind: if e.kind is .Dir { Kind.Folder } else { Kind.File }, path: move path_name })
+    }
+}
+
+priv fn apply_filter(mut b: Library) {
+    b.filtered.clear()
+    let q = std.text.ascii_lower_str(b.query.trim())
+    if b.mode == FIND && b.items.len() > 0 && b.items[0].kind == Kind.Result {
+        b.items[0].name = calc(q)
+    }
+    for i in 0..b.items.len() {
+        let e = b.items[i]
+        if e.kind == Kind.Result {
+            if e.name != "" { b.filtered.push(i) }
+        } else if (!b.marked || b.stars.contains(e.path)) && (b.tag == 0 || b.tags[b.tag-1].contains(e.path)) && (q == "" || std.text.ascii_lower_str(e.name).contains(q)) {
+            b.filtered.push(i)
+        }
+    }
+    b.at = 0
+    b.last_click = 0
+    b.preview = false
+}
+
+priv fn read_folder(mut b: Library) needs { std.sys.Fs } {
+    b.items.clear()
+    b.note = ""
+    let path = here(b)
+    folder_items(mut b, path)
+    let group = b.sort_kind
+    b.items.sort_by_key { e =>
+        let name = std.text.ascii_lower_str(e.name)
+        if e.kind == Kind.Folder { "0$name" } else if group { "1${suffix(name)} $name" } else { "1$name" }
+    }
+    if b.reverse { b.items.reverse() }
+    apply_filter(mut b)
+}
+
+priv fn pick(b: Library) -> Option<u64> {
+    if b.at >= b.filtered.len() { return .None }
+    .Some(b.filtered[b.at])
+}
+
+priv fn star(mut paths: Vec<str>, path: str) {
+    for i in 0..paths.len() {
+        if paths[i] == path {
+            let _ = paths.try_remove(i)
+            return
+        }
+    }
+    if path != "" && paths.len() < 256 { paths.push(path.clone()) }
+}

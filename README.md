@@ -1,95 +1,149 @@
-# Tide
+# Tide 0.2.0
 
-A Windows x64 desktop overlay written in Blood. This first prototype explores
-a macOS-style window overview, a dock and a menu bar. [The feature map](ROADMAP.md)
-covers the longer-term design, individual switches, platform constraints and test plan.
+A modular Windows desktop companion written in Blood. This is an **unsigned
+experimental build for Windows 11 x64**. Test in a disposable VM before using
+it with personal files. Keep Windows security controls enabled.
 
-## Try it
+[Feature comparison](FEATURES.md) · [Test results and Windows checks](TESTING.md) · [Design inventory](ROADMAP.md)
 
-This build is unsigned and experimental. Use a Windows 11 x64 test VM or a
-spare non-admin account first. Review the source and build it locally if
-preferred. No installer, elevation or startup entry is required. Leave Windows
-security controls enabled.
+## Get started
 
-1. Run Tide.exe. On the primary display, look for a menu bar and a bottom dock.
-   **Avoid active window** hides each panel that overlaps the foreground window
-   by default. A maximized app can hide both. Use **Ctrl+Alt+T** for settings
-   even if all panels are hidden.
-2. Open several apps. Press **Ctrl+Alt+Up** or choose **Overview** in the bar.
-   Select a window by clicking it or using Tab and Enter. Arrow keys cycle
-   through the same list. Esc or clicking the background cancels. A second
-   press of the shortcut also dismisses the overview.
-3. To try swipe-up on a compatible precision touchpad, open Windows Settings →
-   Bluetooth & devices → Touchpad → Advanced gestures. Set the three-finger
-   or four-finger upward swipe to a custom shortcut and record Ctrl+Alt+Up.
-   This replaces that gesture's previous assignment. Record the old setting
-   first and restore it there when done. Tide does not install a gesture driver.
-4. Click the folder to open This PC in Explorer, or an app icon to activate
-   its window. The optional left strip follows window Z order. The dock and
-   strip show only as many entries as fit. Use the overview for the rest.
-5. Click Tide, right-click a panel or press **Ctrl+Alt+T**. Each menu choice
-   toggles independently. Child options retain their values while a parent
-   panel is off. Use **Pause Tide** to hide everything, then Ctrl+Alt+T to
-   resume. **Reset to defaults** resets preferences. **Quit Tide** closes it.
+Extract the Windows archive and run **Tide.exe** as a normal user. No installer
+or sign-in is required. Windows Explorer, Start, Snap and the taskbar stay in place.
 
-If the settings shortcut belongs to another app, Tide reports the conflict
-and exits. If the overview shortcut is busy, use the menu. In an emergency,
-end Tide.exe in Task Manager. To remove the prototype, quit, delete the
-executable and optionally delete `%LOCALAPPDATA%\Tide-preferences-v1.txt`.
-That local text file holds only the decimal switch mask. Delete it while
-Tide is closed to recover defaults. No changes are made to Explorer or to
-the system theme.
+**Ctrl+Alt+T** opens Tide's menu even when the panels are hidden. By default
+**Avoid active window** hides individual panels that would obscure the foreground
+window. A maximized window can hide both bars. For a permanent overlay, clear
+this switch under **Overview and appearance**. This can cover app controls.
 
-## What works in the prototype
-
-| Surface | Switches and behavior |
+| Shortcut | Action |
 |---|---|
-| Dock | Show, enlarge hovered icon, running indicators, large icons. Folder shortcut plus one icon per eligible window. |
-| Bar | Show, 24-hour clock, active window title. Click the title area for settings. |
-| Overview | Show, DWM previews, window titles, 200 ms preview zoom. Fits up to 256 titled, visible, non-cloaked task windows. |
-| Side strip | Show recent windows as individual icons. No grouping yet. |
-| Appearance and compatibility | Light palette, hide for exact primary full-screen bounds, avoid foreground window, pause all. |
+| Ctrl+Alt+T | Menu, switches, presets, pause, reset and quit |
+| Ctrl+Alt+Up | Window overview |
+| Ctrl+Alt+F | Tide Files |
+| Ctrl+Alt+A | Applications |
+| Ctrl+Alt+Space | Local search and calculator |
+| Ctrl+Alt+C | Control Center |
+| Ctrl+Alt+W | Layouts and stage groups for the active window |
 
-The preview switch asks Desktop Window Manager to composite thumbnails directly.
-Tide does not save screenshots, log titles, use the network, install hooks or
-inject code. Window titles and previews can expose private content on a shared
-screen. Disable both title options and previews before sharing. Fallback icons
-can still show an initial. Minimized or restricted windows can show stale or
-blank content. Foreground activation is subject to Windows policy.
+Click **Tide** or right-click the menu bar for the same menu. If the primary
+shortcut is already registered, the app reports the conflict and exits.
+Other busy shortcuts leave their corresponding menu actions available.
 
-This is a primary-display prototype with system DPI and a 1.5-second refresh
-timer. The overview takes a snapshot of the window list when opened. App icons
-fall back to colored initials. The default taskbar stays in place. Turning off
-overlap avoidance can cover native controls. The UI uses Win32 drawing and
-native context menus. No custom file browser, Genie warp, full Stage Manager,
-per-monitor support or global reskin is included yet.
+On supported Windows precision touchpads, go to **Settings → Bluetooth &
+devices → Touchpad → Advanced gestures**. Record Ctrl+Alt+Up as the custom
+upward swipe. Save the old assignment first. This is a Windows shortcut
+mapping, so Windows owns gesture recognition and restoration.
 
-## Build and verify
+## Desktop and windows
+
+- Select a window in Overview with a click or Tab/arrows and Enter. Esc
+  cancels. Hover the dock for a preview. Shift-click a running icon to show
+  windows of the same process. Protected, minimized or unsupported previews
+  may be blank, stale or represented by an icon.
+- Right-click a running icon for halves, quarters, thirds, center, maximize,
+  minimize, restore, tile all and undo. **Tile all** moves the eligible windows
+  to the current work area. Test with disposable windows first.
+- Select **Include in stage 1**, 2 or 3 on each member window. This records
+  its placement. Recall that stage from the same menu to bring the members
+  forward. Toggle membership off and on to recapture a placement. Stages
+  and the most recent undo record are session-only. Unrelated windows stay
+  open. Restoring a minimized or maximized window depends on the target app.
+- Under **Desktop and widgets**, choose the bottom, left or right dock,
+  accent, translucent bars, active display tracking, hover previews and
+  date widgets. Click the time for the calendar and resource meters. Click
+  the panel again to dismiss. The top-left hot corner and auto-hide are
+  optional. Move to the work-area edge to reveal a hidden dock.
+- **Presets** replace the main switch set. Desktop placement and accents
+  are separate. **Reset switches** restores both sets and keeps pins and tags.
+
+## Files
+
+Click the folder in the dock. Click a location, or open **More → Drives**.
+Single-click to select and double-click or press Enter to open. The red
+button closes the panel, yellow minimizes it with an optional Genie effect,
+and green toggles its size. Alt+F4 closes the Files panel. **View** offers
+List, Icons, Columns and Gallery. Columns shows ancestors, the current
+folder and the selected item's details or children. Gallery shows one
+preview above a strip of items.
+
+| Action | Control |
+|---|---|
+| Narrow results | Type, then Backspace to edit. Esc clears the filter. |
+| Parent / history | Backspace with no filter, or the up/back/forward buttons |
+| New / cycle / close tab | Ctrl+T / Ctrl+Tab / Ctrl+W. Up to eight locations. |
+| Preview | Space with no filter. Arrows browse. Esc dismisses. |
+| Refresh / change view | F5 / View menu |
+| Make folder / rename | Ctrl+N / F2. Ctrl+A clears the name, Enter saves. |
+| Copy file / cut / paste | Ctrl+C / Ctrl+X / Ctrl+V within Tide Files |
+| Tags, stars, pins, sorting, hidden files | More or right-click the item |
+| Properties, reveal or open folder in Explorer | More |
+
+Copy and move use Windows APIs and refuse occupied destinations. Copying a
+whole folder, deletion, permissions management, drag-and-drop and bulk
+operations remain in Explorer. **Cut** does not move anything until Paste.
+A move or rename changes the actual filesystem and has no Tide undo.
+Tags, stars and pins are local path references. Reapply them after moves
+or renames. Stars and color filters apply within the current directory.
+
+Use **Pin to dock** for up to eight items. Pinned folders open a stack of
+up to 18 visible entries and links to both browsers. Use **Remove pin** in
+Tide's main menu to remove an unavailable item. Open only trusted items.
+Windows can run an executable, shortcut or script when you open it.
+
+Quick Look supports folder listings, a bounded UTF-8 text excerpt and common
+images through Windows GDI+. Text input is limited to 256 KiB and the excerpt
+to 4096 bytes. Image input is limited to 16 MiB with a 32-megapixel check
+after opening. Preview decoding runs in the app. Disable image previews for
+untrusted files. Gallery reads the selected preview as you browse.
+
+## Search and system actions
+
+Search matches running titles, Windows Start menu shortcuts, system actions
+and the current Files folder. It supports single calculations such as
+`125 * 8`. Matching folds ASCII case. It does not recursively index drives.
+Applications reads user and common Start menu Programs folders with limits
+of 128 directories and 4096 entries, plus selected Windows utilities.
+
+Control Center links to native Windows settings and tools. These links depend
+on Windows version, policy and installed handlers. Windows controls actual
+device and security changes. The screenshot action invokes Windows' clipping UI.
+
+## Privacy and recovery
+
+Tide has no telemetry, bundled server, automatic startup, system patching,
+process injection or background service. It reads titles and directory entries
+to draw the UI. DWM previews are live compositor surfaces. Tide does not
+write screenshots. Titles, filenames and images can appear while sharing a
+screen. Windows can access the network for a shortcut, icon, cloud file,
+mapped drive or native service. This is not a security audit.
+
+Use **Pause Tide** and Ctrl+Alt+T to resume. **Quit Tide** removes the
+overlays. If necessary, end Tide.exe in Task Manager. Window layout changes
+and file operations persist. Quit and delete the executable to uninstall.
+These optional files in `%LOCALAPPDATA%` contain switches and local paths.
+
+- `Tide-preferences-v2.txt` stores main switches. A legacy v1 file is read
+  on first use when v2 is missing.
+- `Tide-desktop.txt` stores extra switches, dock edge and accent.
+- `Tide-favorites.json` contains starred, pinned and tagged paths in plain text.
+
+Remove those files and any old `Tide-preferences-v1.txt` while the app is
+closed for a clean start. Tide does not change your Windows gesture assignments.
+
+## Build
 
 Use [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28).
-The Windows target is experimental. For a native build use an x64 Visual Studio
-developer prompt with the Windows SDK, MSVC C++ build tools, Clang 16+ and lld-link.
+Native Windows builds require an x64 Visual Studio developer PowerShell,
+MSVC C++ tools, Windows SDK, Clang 16+ and lld-link. Run
+`./tools/verify-windows.ps1` or see [TESTING.md](TESTING.md). Blood's Windows
+backend is experimental.
 
-```powershell
-blood check
-blood test --engine native
-blood lint
-blood build -o Tide.exe
-```
+On Linux, run `blood check`, `blood lint`, `blood test --engine native` and
+`blood build`. The host executable reports that Windows is required. For
+a Windows GUI binary, put LLVM-MinGW UCRT 20261215 on PATH before system
+Clang and run `bash tools/cross-build.sh`. This compiles Windows LLVM IR
+and bridges the MSVC stack-probe and floating-point symbols at link time.
 
-On Linux, the same tests exercise the portable logic. A plain host build prints
-a platform notice. For the cross-built GUI executable put LLVM-MinGW UCRT
-(20261215 x86_64 Linux distribution) first on PATH, then run
-`bash tools/cross-build.sh`. The script compiles Blood's Windows LLVM IR
-and supplies a small linker bridge for the MSVC stack probe and floating-point
-marker. There are no third-party runtime packages to install with Tide.
-
-The Linux checks cover preference decoding, flags, window overlap, Unicode
-initials, overview layout, aspect fitting and motion endpoints. Wine 10 smoke
-tests covered startup, a two-window fallback overview, keyboard navigation,
-menu actions, pause, settings persistence and exit. Wine's DWM implementation
-did not provide live thumbnails. Native Windows rendering, activation,
-gesture behavior, accessibility, CPU/GPU cost and security still need validation.
-
-Before public distribution, select a license, review the Win64 FFI and run the
-Windows acceptance checks in ROADMAP.md. The project is local and unpublished.
+This repository is local and unpublished. Choose a license before distributing
+it as open source. No Apple artwork or fonts are bundled.

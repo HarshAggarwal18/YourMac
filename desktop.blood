@@ -1,0 +1,188 @@
+namespace tide
+
+@repr(C) @derive(Copy)
+priv struct GraphicsInput {
+    version: u32 = 1, callback: u64 = 0, no_thread: i32 = 0, no_external_codecs: i32 = 1
+}
+
+@repr(C) @derive(Copy)
+priv struct Power {
+    ac: u8 = 0, flag: u8 = 0, percent: u8 = 255, saver: u8 = 0,
+    left: u32 = 0, full: u32 = 0
+}
+
+priv fn status(bits: u32) -> str needs { Win } {
+    let text = ""
+    if enabled(bits, POWER) {
+        let p = Power {}
+        if Win.power(mut p) != 0 && p.percent <= 100 && (p.flag & 128) == 0 {
+            text.push("${p.percent}%   ")
+        }
+    }
+    if enabled(bits, DATE) {
+        let t = LocalTime {}
+        Win.now(mut t)
+        let days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+        let months = ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+        if t.weekday < 7 && t.month <= 12 {
+            text.push("${days[t.weekday.to_u64()]} ${months[t.month.to_u64()]} ${t.day}   ")
+        }
+    }
+    if enabled(bits, CLOCK) { text.push(clock_text()) }
+    text
+}
+
+@derive(Copy)
+priv struct Saved { hwnd: u64, pid: u32, bounds: Rect, maximized: bool, minimized: bool }
+
+priv fn snapshot(hwnd: u64) -> Option<Saved> needs { Win } {
+    let pid: u32 = 0
+    let bounds = Rect {}
+    if hwnd == 0 || Win.visible(hwnd) == 0 || Win.process(hwnd, mut pid) == 0 || Win.bounds(hwnd, mut bounds) == 0 { return .None }
+    .Some(Saved { hwnd, pid, bounds, maximized: Win.maximized(hwnd) != 0, minimized: Win.minimized(hwnd) != 0 })
+}
+
+priv fn same_window(item: Saved) -> bool needs { Win } {
+    let pid: u32 = 0
+    Win.visible(item.hwnd) != 0 && Win.process(item.hwnd, mut pid) != 0 && pid == item.pid
+}
+
+priv fn tile(a: Rect, id: u64) -> Rect {
+    let w = a.width()
+    let h = a.height()
+    let mid = a.l + w / 2
+    let lower = a.t + h / 2
+    match id {
+        1 => Rect { l: a.l, t: a.t, r: mid, b: a.b }
+        2 => Rect { l: mid, t: a.t, r: a.r, b: a.b }
+        3 => Rect { l: a.l, t: a.t, r: mid, b: lower }
+        4 => Rect { l: mid, t: a.t, r: a.r, b: lower }
+        5 => Rect { l: a.l, t: lower, r: mid, b: a.b }
+        6 => Rect { l: mid, t: lower, r: a.r, b: a.b }
+        7 => box_at(a.l + w / 8, a.t + h / 8, w * 3 / 4, h * 3 / 4)
+        8 | 9 | 10 => {
+            let i = id.to_i32() - 8
+            Rect { l: a.l + w * i / 3, t: a.t, r: a.l + w * (i + 1) / 3, b: a.b }
+        }
+        _ => a
+    }
+}
+
+priv fn position_window(hwnd: u64, a: Rect) needs { Win } {
+    if Win.maximized(hwnd) != 0 || Win.minimized(hwnd) != 0 { let _ = Win.restore(hwnd, 9) }
+    let _ = Win.position(hwnd, 0, a.l, a.t, a.width(), a.height(), 0x4014)
+}
+
+priv fn restore_layout(items: Vec<Saved>) needs { Win } {
+    for item in items {
+        if !same_window(item) { continue }
+        if item.minimized { let _ = Win.restore(item.hwnd, 6) }
+        else if item.maximized { let _ = Win.restore(item.hwnd, 3) }
+        else { position_window(item.hwnd, item.bounds) }
+    }
+}
+
+priv fn in_stage(items: Vec<Saved>, hwnd: u64) -> bool needs { Win } {
+    for item in items { if item.hwnd == hwnd && same_window(item) { return true } }
+    false
+}
+
+priv fn layout_action(mut s: Session, hwnd: u64, id: u64) needs { Win } {
+    if id == 15 {
+        restore_layout(s.undo)
+        s.undo.clear()
+        return
+    }
+    if id >= 20 && id < 23 {
+        let g = id - 20
+        let .Some(item) = snapshot(hwnd) else { return }
+        for i in 0..s.stages[g].len() {
+            if s.stages[g][i].hwnd == hwnd {
+                let _ = s.stages[g].try_remove(i)
+                return
+            }
+        }
+        if s.stages[g].len() < 32 { s.stages[g].push(item) }
+        return
+    }
+    if id >= 30 && id < 33 {
+        let g = id - 30
+        if s.stages[g].len() == 0 { return }
+        s.undo.clear()
+        for item in s.stages[g] {
+            if same_window(item) {
+                if snapshot(item.hwnd) is .Some(current) { s.undo.push(current) }
+            }
+        }
+        restore_layout(s.stages[g])
+        for item in s.stages[g] {
+            if same_window(item) {
+                if Win.minimized(item.hwnd) != 0 { let _ = Win.restore(item.hwnd, 9) }
+                let _ = Win.activate(item.hwnd)
+            }
+        }
+        s.group = g
+        return
+    }
+    if id == 14 {
+        let apps = list_apps()
+        if apps.len() == 0 { return }
+        let cells = grid(s.work.width(), s.work.height(), apps.len().to_i32(), 3)
+        s.undo.clear()
+        for i in 0..apps.len() {
+            if snapshot(apps[i].hwnd) is .Some(saved) {
+                s.undo.push(saved)
+                let a = cells[i]
+                position_window(saved.hwnd, box_at(a.l + s.work.l, a.t + s.work.t, a.width(), a.height()))
+            }
+        }
+        return
+    }
+    let .Some(saved) = snapshot(hwnd) else { return }
+    s.undo = [saved]
+    if id == 11 { let _ = Win.restore(hwnd, 3) }
+    else if id == 12 { let _ = Win.restore(hwnd, 6) }
+    else if id == 13 { let _ = Win.restore(hwnd, 9) }
+    else { position_window(hwnd, tile(s.work, id)) }
+}
+
+priv fn popup(menu: u64, owner: u64) -> i32 needs { Win } {
+    let pos = Size {}
+    let _ = Win.pointer(mut pos)
+    let _ = Win.activate(owner)
+    let id = Win.choose(menu, 0x102, pos.w, pos.h, 0, owner, 0)
+    let _ = Win.dispose(menu)
+    id
+}
+
+priv fn window_menu(mut s: Session, hwnd: u64) needs { Win } {
+    if !enabled(s.bits, TILES | GROUPS) { return }
+    let menu = Win.menu()
+    if enabled(s.bits, TILES) {
+        let names = ["Left half", "Right half", "Top left", "Top right", "Bottom left", "Bottom right", "Center", "Left third", "Middle third", "Right third", "Maximize", "Minimize", "Restore", "Tile all windows"]
+        for i in 0..names.len() { add_item(menu, i + 1, 0, names[i]) }
+    }
+    if enabled(s.bits, GROUPS) {
+        add_item(menu, 0, 0x800, "")
+        for i in 0u64..3 {
+            add_item(menu, 20 + i, if in_stage(s.stages[i], hwnd) { 8 } else { 0 }, "Include in stage ${i+1}")
+        }
+        for i in 0u64..3 {
+            let n = s.stages[i].len()
+            add_item(menu, 30 + i, if n == 0 { 1 } else { 0 }, "Recall stage ${i+1}   ($n)")
+        }
+    }
+    add_item(menu, 0, 0x800, "")
+    add_item(menu, 15, if s.undo.len() == 0 { 1 } else { 0 }, "Undo layout")
+    let cmd = popup(menu, s.bar.id)
+    if cmd > 0 { layout_action(mut s, hwnd, cmd.to_u64()) }
+}
+
+test "odd-size work area tiles meet without gaps across negative coordinates" {
+    let a = box_at(-1301, 5, 1301, 701)
+    assert tile(a, 1).r == tile(a, 2).l
+    assert tile(a, 3).b == tile(a, 5).t
+    assert tile(a, 8).r == tile(a, 9).l
+    assert tile(a, 9).r == tile(a, 10).l
+    assert tile(a, 10).r == 0
+}
