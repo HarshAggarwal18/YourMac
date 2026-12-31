@@ -1,0 +1,150 @@
+/*
+ * Design tokens. Values follow the measurements of a current Mac desktop
+ * (menu bar 24px, 13px UI text, 12px traffic lights, 10px window radius).
+ * Everything visual reads from these variables so themes stay consistent.
+ */
+:root {
+  --font-ui: -apple-system, BlinkMacSystemFont, 'Inter Variable', 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono Variable', 'Cascadia Mono', Consolas, monospace;
+
+  --menubar-h: 24px;
+  --radius-window: 10px;
+  --radius-menu: 7px;
+  --radius-control: 6px;
+  --radius-panel: 14px;
+
+  --accent: #007aff;
+  --accent-rgb: 0, 122, 255;
+  --accent-text: #fff;
+
+  --tl-close: #ff5f57;
+  --tl-close-border: #e2463f;
+  --tl-min: #febc2e;
+  --tl-min-border: #e1a116;
+  --tl-zoom: #28c840;
+  --tl-zoom-border: #14ae2a;
+
+  --ease-out: cubic-bezier(0.2, 0.9, 0.25, 1);
+  --ease-spring: cubic-bezier(0.32, 1.25, 0.5, 1);
+  --dur: 1;
+  --blur-strong: blur(40px) saturate(190%);
+  --blur-medium: blur(24px) saturate(180%);
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+  --text: rgba(0, 0, 0, 0.85);
+  --text-2: rgba(0, 0, 0, 0.5);
+  --text-3: rgba(0, 0, 0, 0.26);
+  --text-inverse: #fff;
+  --window-bg: #ffffff;
+  --window-bg-2: #f6f6f6;
+  --window-bg-3: #ececec;
+  --toolbar-bg: rgba(246, 246, 246, 0.92);
+  --separator: rgba(0, 0, 0, 0.1);
+  --separator-strong: rgba(0, 0, 0, 0.16);
+  --hover: rgba(0, 0, 0, 0.05);
+  --pressed: rgba(0, 0, 0, 0.1);
+  --selection-inactive: rgba(0, 0, 0, 0.09);
+  --control-bg: #ffffff;
+  --control-bg-2: rgba(0, 0, 0, 0.05);
+  --control-border: rgba(0, 0, 0, 0.12);
+  --field-bg: rgba(0, 0, 0, 0.05);
+  --stripe: rgba(0, 0, 0, 0.03);
+  --sidebar-bg: rgba(232, 232, 237, 0.78);
+  --menu-bg: rgba(242, 242, 242, 0.78);
+  --menu-border: rgba(255, 255, 255, 0.55);
+  --menu-outline: rgba(0, 0, 0, 0.16);
+  --popover-bg: rgba(246, 246, 246, 0.8);
+  --panel-bg: rgba(242, 242, 247, 0.62);
+  --tile-bg: rgba(255, 255, 255, 0.55);
+  --tile-border: rgba(255, 255, 255, 0.5);
+  --hud-bg: rgba(255, 255, 255, 0.6);
+  --window-border: rgba(0, 0, 0, 0.2);
+  --window-highlight: rgba(255, 255, 255, 0.5);
+  --window-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.22), 0 22px 60px rgba(0, 0, 0, 0.28), 0 8px 20px rgba(0, 0, 0, 0.12);
+  --window-shadow-inactive: 0 0 0 0.5px rgba(0, 0, 0, 0.16), 0 10px 30px rgba(0, 0, 0, 0.16);
+  --tl-inactive: #dcdcdc;
+  --tl-inactive-border: #cbcbcb;
+  --dock-bg: rgba(246, 246, 246, 0.36);
+  --dock-border: rgba(255, 255, 255, 0.36);
+  --dock-outline: rgba(0, 0, 0, 0.12);
+  --dock-dot: rgba(0, 0, 0, 0.62);
+  --scrollbar: rgba(0, 0, 0, 0.32);
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --text: rgba(255, 255, 255, 0.88);
+  --text-2: rgba(255, 255, 255, 0.55);
+  --text-3: rgba(255, 255, 255, 0.25);
+  --text-inverse: #000;
+  --window-bg: #1e1e1e;
+  --window-bg-2: #262626;
+  --window-bg-3: #323232;
+  --toolbar-bg: rgba(40, 40, 40, 0.92);
+  --separator: rgba(255, 255, 255, 0.1);
+  --separator-strong: rgba(0, 0, 0, 0.55);
+  --hover: rgba(255, 255, 255, 0.06);
+  --pressed: rgba(255, 255, 255, 0.12);
+  --selection-inactive: rgba(255, 255, 255, 0.1);
+  --control-bg: rgba(255, 255, 255, 0.12);
+  --control-bg-2: rgba(255, 255, 255, 0.08);
+  --control-border: rgba(255, 255, 255, 0.1);
+  --field-bg: rgba(255, 255, 255, 0.08);
+  --stripe: rgba(255, 255, 255, 0.035);
+  --sidebar-bg: rgba(44, 44, 48, 0.72);
+  --menu-bg: rgba(38, 38, 40, 0.72);
+  --menu-border: rgba(255, 255, 255, 0.14);
+  --menu-outline: rgba(0, 0, 0, 0.6);
+  --popover-bg: rgba(40, 40, 42, 0.8);
+  --panel-bg: rgba(30, 30, 32, 0.55);
+  --tile-bg: rgba(60, 60, 64, 0.5);
+  --tile-border: rgba(255, 255, 255, 0.1);
+  --hud-bg: rgba(30, 30, 30, 0.6);
+  --window-border: rgba(0, 0, 0, 0.7);
+  --window-highlight: rgba(255, 255, 255, 0.14);
+  --window-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.8), 0 22px 60px rgba(0, 0, 0, 0.55), 0 8px 20px rgba(0, 0, 0, 0.3);
+  --window-shadow-inactive: 0 0 0 0.5px rgba(0, 0, 0, 0.7), 0 10px 30px rgba(0, 0, 0, 0.35);
+  --tl-inactive: #4a4a4c;
+  --tl-inactive-border: #404042;
+  --dock-bg: rgba(40, 40, 40, 0.38);
+  --dock-border: rgba(255, 255, 255, 0.15);
+  --dock-outline: rgba(0, 0, 0, 0.5);
+  --dock-dot: rgba(255, 255, 255, 0.72);
+  --scrollbar: rgba(255, 255, 255, 0.35);
+}
+
+/* Accessibility: Reduce transparency swaps materials for solid fills. */
+:root[data-transparency='reduced'] {
+  --blur-strong: none;
+  --blur-medium: none;
+}
+:root[data-transparency='reduced'][data-theme='light'] {
+  --menu-bg: #ececec;
+  --popover-bg: #f2f2f2;
+  --panel-bg: #e8e8ed;
+  --sidebar-bg: #e8e8ed;
+  --dock-bg: #e4e4e4;
+  --tile-bg: #ffffff;
+}
+:root[data-transparency='reduced'][data-theme='dark'] {
+  --menu-bg: #2a2a2c;
+  --popover-bg: #2c2c2e;
+  --panel-bg: #1f1f21;
+  --sidebar-bg: #2b2b2e;
+  --dock-bg: #2a2a2a;
+  --tile-bg: #3a3a3c;
+}
+:root[data-motion='reduced'] {
+  --dur: 0.01;
+}
+
+:root[data-theme='light'] {
+  --titlebar-bg: #e9e9e9;
+  --titlebar-bg-inactive: #f4f4f4;
+}
+:root[data-theme='dark'] {
+  --titlebar-bg: #333335;
+  --titlebar-bg-inactive: #2a2a2c;
+}

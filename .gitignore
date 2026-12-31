@@ -1,9 +1,12 @@
+node_modules/
+dist/
+release/
+test-results/
+playwright-report/
+*.log
+.DS_Store
+# legacy Blood build outputs
 .blood/
 *.exe
 *.dll
 *.pdb
-*.lib
-*.exp
-*.o
-*.obj
-/tide
