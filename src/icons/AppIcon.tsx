@@ -1,4 +1,7 @@
 import { useId, type ReactNode } from 'react';
+import { useAccentHex, useTheme } from '../shell/theme';
+import { useSettings } from '../system/settings';
+import { hexToHsl, mix, type IconStyle } from '../system/themes';
 import { gear, LOGO_PATH, TILE } from './shapes';
 
 /**
@@ -378,37 +381,117 @@ function FolderGlyph({ id, symbol }: { id: (s: string) => string; symbol?: strin
   );
 }
 
-export function AppIcon({ id, size = 64, className }: { id: string; size?: number; className?: string }) {
+/**
+ * Icon & widget style, as on a current Mac: Default, Dark (dark tile),
+ * Clear (frosted glass, monochrome glyph) or Tinted (accent coloured).
+ */
+interface Look {
+  style: IconStyle;
+  mode: 'light' | 'dark';
+  accent: string;
+}
+
+function useLook(override?: IconStyle): Look {
+  const style = useSettings((s) => s.iconStyle);
+  return { style: override ?? style, mode: useTheme(), accent: useAccentHex() };
+}
+
+/** True for icons drawn on a white or very light tile. */
+const isLightTile = (bg: [string, string]) => hexToHsl(bg[0]).l > 80 && hexToHsl(bg[1]).l > 70;
+
+/** Tile gradient, tile opacity and glyph treatment for a look. */
+function lookPaint(look: Look, bg: [string, string]) {
+  const { style, mode, accent } = look;
+  const light = isLightTile(bg);
+  // Light-tile glyphs are flipped first so their dark details carry the shape.
+  const mono = light ? 'invmono' : 'mono';
+  if (style === 'dark') {
+    const top = light ? '#3a3a3c' : mix(bg[0], '#1c1c1e', 0.72);
+    return { tile: [top, mix(bg[1], '#050506', 0.9)] as [string, string], opacity: [1, 1], glyph: light ? 'invert' : undefined, mono: undefined };
+  }
+  if (style === 'clear') {
+    return mode === 'dark'
+      ? { tile: ['#ffffff', '#ffffff'] as [string, string], opacity: [0.2, 0.07], glyph: mono, mono: '#f2f2f7' }
+      : { tile: ['#ffffff', '#ffffff'] as [string, string], opacity: [0.58, 0.3], glyph: mono, mono: '#3a3a3c' };
+  }
+  if (style === 'tinted') {
+    return mode === 'dark'
+      ? { tile: [mix(accent, '#000000', 0.58), mix(accent, '#000000', 0.8)] as [string, string], opacity: [1, 1], glyph: mono, mono: mix(accent, '#ffffff', 0.35) }
+      : { tile: [mix(accent, '#ffffff', 0.28), mix(accent, '#000000', 0.12)] as [string, string], opacity: [1, 1], glyph: mono, mono: '#ffffff' };
+  }
+  return { tile: bg, opacity: [1, 1], glyph: undefined, mono: undefined };
+}
+
+/** SVG filters that recolour a glyph for the Dark, Clear and Tinted looks. */
+function GlyphFilters({ pid, mono }: { pid: (s: string) => string; mono?: string }) {
+  const [r, g, b] = mono ? [1, 3, 5].map((i) => parseInt(mono.slice(i, i + 2), 16) / 255) : [1, 1, 1];
+  const flip = (
+    <feComponentTransfer>
+      <feFuncR type="table" tableValues="0.94 0.08" />
+      <feFuncG type="table" tableValues="0.94 0.08" />
+      <feFuncB type="table" tableValues="0.94 0.08" />
+    </feComponentTransfer>
+  );
+  return (
+    <>
+      {/* Lightness flip that keeps hues: for light icons on a dark tile. */}
+      <filter id={pid('invert')} colorInterpolationFilters="sRGB">
+        {flip}
+        <feColorMatrix type="hueRotate" values="180" />
+      </filter>
+      {/* One colour; brighter parts of the glyph are more opaque. */}
+      <filter id={pid('mono')} colorInterpolationFilters="sRGB">
+        <feColorMatrix type="matrix" values={`0 0 0 0 ${r} 0 0 0 0 ${g} 0 0 0 0 ${b} 0.22 0.42 0.08 0.3 0`} />
+      </filter>
+      <filter id={pid('invmono')} colorInterpolationFilters="sRGB">
+        {flip}
+        <feColorMatrix type="matrix" values={`0 0 0 0 ${r} 0 0 0 0 ${g} 0 0 0 0 ${b} 0.26 0.52 0.1 0.08 0`} />
+      </filter>
+    </>
+  );
+}
+
+export function AppIcon({ id, size = 64, className, look: lookOverride }: { id: string; size?: number; className?: string; look?: IconStyle }) {
   const uid = useId().replace(/:/g, '');
   const pid = (s: string) => `${uid}-${s}`;
   const def = ICONS[id] ?? ICONS.about;
   const angle = def.angle ?? 0;
+  const look = useLook(lookOverride);
+  const paint = def.bg ? lookPaint(look, def.bg) : null;
+  const glyphOnly = !def.bg && (look.style === 'clear' || look.style === 'tinted');
+  const mono = paint?.mono ?? (glyphOnly ? (look.style === 'tinted' ? look.accent : look.mode === 'dark' ? '#f2f2f7' : '#3a3a3c') : undefined);
+  const glyphFilter = paint?.glyph ?? (glyphOnly ? 'mono' : undefined);
   return (
-    <svg className={className} width={size} height={size} viewBox="0 0 100 100" aria-hidden="true" style={{ display: 'block', overflow: 'visible' }}>
+    <svg className={className} width={size} height={size} viewBox="0 0 100 100" aria-hidden="true" style={{ display: 'block', overflow: 'visible' }} data-look={look.style}>
       <defs>
-        {def.bg && (
+        {paint && (
           <linearGradient id={pid('bg')} x1="0" y1="0" x2="0" y2="1" gradientTransform={`rotate(${angle} .5 .5)`}>
-            <stop offset="0" stopColor={def.bg[0]} />
-            <stop offset="1" stopColor={def.bg[1]} />
+            <stop offset="0" stopColor={paint.tile[0]} stopOpacity={paint.opacity[0]} />
+            <stop offset="1" stopColor={paint.tile[1]} stopOpacity={paint.opacity[1]} />
           </linearGradient>
         )}
         <clipPath id={pid('clip')}>
           <path d={TILE} />
         </clipPath>
         <filter id={pid('shadow')} x="-20%" y="-20%" width="140%" height="150%">
-          <feDropShadow dx="0" dy="1.6" stdDeviation="1.6" floodColor="#000" floodOpacity=".28" />
+          <feDropShadow dx="0" dy="1.6" stdDeviation="1.6" floodColor="#000" floodOpacity={look.style === 'clear' ? 0.16 : 0.28} />
         </filter>
+        {glyphFilter && <GlyphFilters pid={pid} mono={mono} />}
         {def.defs?.(pid)}
       </defs>
-      {def.bg ? (
+      {paint ? (
         <>
           <path d={TILE} fill={`url(#${pid('bg')})`} filter={`url(#${pid('shadow')})`} />
-          <g clipPath={`url(#${pid('clip')})`}>{def.glyph(pid)}</g>
-          <path d={TILE} fill="none" stroke="rgba(255,255,255,.35)" strokeWidth=".6" />
+          <g clipPath={`url(#${pid('clip')})`}>
+            <g filter={glyphFilter ? `url(#${pid(glyphFilter)})` : undefined}>{def.glyph(pid)}</g>
+          </g>
+          <path d={TILE} fill="none" stroke={look.style === 'clear' ? 'rgba(255,255,255,.7)' : 'rgba(255,255,255,.35)'} strokeWidth={look.style === 'clear' ? 0.9 : 0.6} />
           <path d={TILE} fill="none" stroke="rgba(0,0,0,.12)" strokeWidth=".4" />
         </>
       ) : (
-        <g filter={`url(#${pid('shadow')})`}>{def.glyph(pid)}</g>
+        <g filter={`url(#${pid('shadow')})`}>
+          <g filter={glyphFilter ? `url(#${pid(glyphFilter)})` : undefined}>{def.glyph(pid)}</g>
+        </g>
       )}
     </svg>
   );
@@ -476,23 +559,27 @@ export function FileIcon({ size = 64, ext = '' }: { size?: number; ext?: string 
 /** A host-OS program icon framed on a neutral tile so the Dock stays uniform. */
 export function NativeAppIcon({ src, size = 64 }: { src?: string; size?: number }) {
   const uid = useId().replace(/:/g, '');
+  const pid = (s: string) => `${uid}-${s}`;
+  const look = useLook();
+  const paint = lookPaint(look, ['#ffffff', '#e4e4e9']);
   return (
     <svg width={size} height={size} viewBox="0 0 100 100" aria-hidden="true" style={{ display: 'block', overflow: 'visible' }}>
       <defs>
-        <linearGradient id={`${uid}g`} x2="0" y2="1">
-          <stop offset="0" stopColor="#ffffff" />
-          <stop offset="1" stopColor="#e4e4e9" />
+        <linearGradient id={pid('g')} x2="0" y2="1">
+          <stop offset="0" stopColor={paint.tile[0]} stopOpacity={paint.opacity[0]} />
+          <stop offset="1" stopColor={paint.tile[1]} stopOpacity={paint.opacity[1]} />
         </linearGradient>
-        <filter id={`${uid}s`} x="-20%" y="-20%" width="140%" height="150%">
+        <filter id={pid('s')} x="-20%" y="-20%" width="140%" height="150%">
           <feDropShadow dx="0" dy="1.6" stdDeviation="1.6" floodColor="#000" floodOpacity=".28" />
         </filter>
+        {paint.mono && <GlyphFilters pid={pid} mono={paint.mono} />}
       </defs>
-      <path d={TILE} fill={`url(#${uid}g)`} filter={`url(#${uid}s)`} />
+      <path d={TILE} fill={`url(#${pid('g')})`} filter={`url(#${pid('s')})`} />
       <path d={TILE} fill="none" stroke="rgba(0,0,0,.1)" strokeWidth=".5" />
       {src ? (
-        <image href={src} x="26" y="25" width="48" height="48" preserveAspectRatio="xMidYMid meet" />
+        <image href={src} x="26" y="25" width="48" height="48" preserveAspectRatio="xMidYMid meet" filter={paint.mono ? `url(#${pid('mono')})` : undefined} />
       ) : (
-        <rect x="32" y="31" width="36" height="36" rx="8" fill="#c7c7cc" />
+        <rect x="32" y="31" width="36" height="36" rx="8" fill={paint.mono ? paint.mono : '#c7c7cc'} opacity={paint.mono ? 0.6 : 1} />
       )}
     </svg>
   );

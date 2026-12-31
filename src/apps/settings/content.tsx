@@ -3,6 +3,7 @@ import { Moon, Sun, SunDim, Volume1, Volume2, VolumeX } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AppIcon } from '../../icons/AppIcon';
 import { Avatar } from '../../shell/Screens';
+import { useTheme, useWallpaperColor } from '../../shell/theme';
 import { fs, formatSize, type Volume } from '../../system/fs';
 import { useBattery, useOnline } from '../../system/hooks';
 import { enterImmersive, leaveImmersive } from '../../system/fullscreen';
@@ -11,6 +12,7 @@ import { power } from '../../system/power';
 import { ACCENTS, useSettings, type Accent, type HotCornerAction } from '../../system/settings';
 import { pcLabel } from '../../system/shortcuts';
 import { sys } from '../../system/store';
+import { accentHex, THEMES, themeSwatch, type IconStyle, type ThemeDef } from '../../system/themes';
 import { WALLPAPERS, saveCustomWallpaper } from '../../system/wallpapers';
 import { APPS } from '../registry';
 import { Group, Row, Select, Slider, Toggle } from './ui';
@@ -238,11 +240,24 @@ function GeneralPane() {
 function AppearancePane() {
   const appearance = useSettings((x) => x.appearance);
   const accent = useSettings((x) => x.accent);
+  const theme = useSettings((x) => x.theme);
+  const strength = useSettings((x) => x.themeStrength);
+  const themeColor = useSettings((x) => x.themeColor);
+  const iconStyle = useSettings((x) => x.iconStyle);
+  const mode = useTheme();
+  const wallpaperColor = useWallpaperColor();
   const modes: ['light' | 'dark' | 'auto', string][] = [
     ['auto', 'Auto'],
     ['light', 'Light'],
     ['dark', 'Dark'],
   ];
+  const looks: [IconStyle, string][] = [
+    ['default', 'Default'],
+    ['dark', 'Dark'],
+    ['clear', 'Clear'],
+    ['tinted', 'Tinted'],
+  ];
+  const pickTheme = (t: ThemeDef) => s().set(t.accent ? { theme: t.id, accent: t.accent } : { theme: t.id });
   return (
     <>
       <Group>
@@ -267,6 +282,64 @@ function AppearancePane() {
           </div>
         </Row>
       </Group>
+
+      <Group
+        title="Theme"
+        footer="A theme colours every window, sidebar, menu, the Dock, Control Center and all apps. It works with Light and Dark appearance."
+      >
+        <div className="st-themes" role="radiogroup" aria-label="Theme">
+          {THEMES.map((t) => {
+            const sw = themeSwatch({ theme: t.id, mode, strength, customColor: themeColor, wallpaperColor });
+            return (
+              <button key={t.id} role="radio" aria-checked={theme === t.id} className={`st-theme${theme === t.id ? ' on' : ''}`} onClick={() => pickTheme(t)}>
+                <span className="st-theme-thumb" style={{ background: sw.window }}>
+                  <span className="tt-bar" style={{ background: sw.bar }}>
+                    <i />
+                    <i />
+                    <i />
+                  </span>
+                  <span className="tt-side" style={{ background: sw.sidebar }}>
+                    <b style={{ background: t.accent ? accentHex(t.accent, mode) : 'var(--accent)' }} />
+                    <b style={{ background: sw.text }} />
+                    <b style={{ background: sw.text }} />
+                  </span>
+                  <span className="tt-lines">
+                    <b style={{ background: sw.text }} />
+                    <b style={{ background: sw.text }} />
+                  </span>
+                  {t.id === 'custom' && <span className="tt-badge" style={{ background: themeColor }} />}
+                  {t.id === 'wallpaper' && <span className="tt-badge" style={{ background: wallpaperColor ?? '#999' }} />}
+                </span>
+                <span>{t.name}</span>
+              </button>
+            );
+          })}
+        </div>
+        {theme === 'custom' && (
+          <Row label="Theme color" sub="Any colour; very bright colours are softened so text stays readable.">
+            <input type="color" className="st-color" value={themeColor} aria-label="Theme color" onChange={(e) => s().set({ themeColor: e.target.value })} />
+          </Row>
+        )}
+        <Row label="Tint strength" sub={theme === 'default' ? 'Choose a theme to tint windows.' : undefined}>
+          <div className={theme === 'default' ? 'st-disabled' : undefined}>
+            <Slider value={strength} min={0} max={100} step={5} onChange={(v) => s().set({ themeStrength: v })} left="Subtle" right="Vivid" label="Tint strength" />
+          </div>
+        </Row>
+      </Group>
+
+      <Group title="Icon & widget style" footer="Applies to the Dock, Launchpad, Spotlight, Finder and the app switcher.">
+        <div className="st-looks" role="radiogroup" aria-label="Icon style">
+          {looks.map(([l, label]) => (
+            <button key={l} role="radio" aria-checked={iconStyle === l} className={`st-look${iconStyle === l ? ' on' : ''}`} onClick={() => s().set({ iconStyle: l })}>
+              <span className="st-look-thumb">
+                <AppIcon id="finder" size={40} look={l} />
+                <AppIcon id="notes" size={40} look={l} />
+              </span>
+              <span>{label}</span>
+            </button>
+          ))}
+        </div>
+      </Group>
     </>
   );
 }
@@ -282,6 +355,9 @@ function AccessibilityPane() {
       </Row>
       <Row label="Reduce transparency" sub="Menus, the Dock and sidebars use solid backgrounds.">
         <Toggle value={set.reduceTransparency} onChange={(v) => set.set({ reduceTransparency: v })} />
+      </Row>
+      <Row label="Increase contrast" sub="Stronger borders, outlined controls and darker secondary text.">
+        <Toggle value={set.increaseContrast} onChange={(v) => set.set({ increaseContrast: v })} />
       </Row>
     </Group>
   );

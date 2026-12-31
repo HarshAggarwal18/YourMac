@@ -315,3 +315,136 @@
   font-size: 18px;
   font-weight: 700;
 }
+
+/* Theme gallery */
+.st-themes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+  gap: 14px 10px;
+  padding: 12px 12px 10px;
+  border-bottom: 0.5px solid var(--separator);
+}
+.st-theme,
+.st-look {
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 11px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+}
+.st-theme-thumb {
+  position: relative;
+  width: 84px;
+  height: 56px;
+  border-radius: 7px;
+  overflow: hidden;
+  box-shadow: 0 0 0 0.5px var(--separator-strong), 0 1px 3px rgba(0, 0, 0, 0.12);
+}
+.st-theme.on .st-theme-thumb,
+.st-look.on .st-look-thumb {
+  box-shadow: 0 0 0 3px var(--accent);
+}
+.tt-bar {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 11px;
+  display: flex;
+  gap: 2.5px;
+  align-items: center;
+  padding-left: 5px;
+}
+.tt-bar i {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: #ff5f57;
+}
+.tt-bar i:nth-child(2) {
+  background: #febc2e;
+}
+.tt-bar i:nth-child(3) {
+  background: #28c840;
+}
+.tt-side {
+  position: absolute;
+  left: 0;
+  top: 11px;
+  bottom: 0;
+  width: 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 5px;
+}
+.tt-side b,
+.tt-lines b {
+  display: block;
+  height: 3px;
+  border-radius: 2px;
+}
+.tt-side b:first-child {
+  width: 100%;
+}
+.tt-side b:not(:first-child) {
+  width: 80%;
+}
+.tt-lines {
+  position: absolute;
+  left: 34px;
+  right: 8px;
+  top: 19px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.tt-lines b:last-child {
+  width: 65%;
+}
+.tt-badge {
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.85), 0 1px 2px rgba(0, 0, 0, 0.3);
+}
+.st-color {
+  width: 44px;
+  height: 24px;
+  padding: 0;
+  border: 0.5px solid var(--control-border);
+  border-radius: 6px;
+  background: var(--control-bg);
+}
+.st-color::-webkit-color-swatch-wrapper {
+  padding: 3px;
+}
+.st-color::-webkit-color-swatch {
+  border: 0;
+  border-radius: 4px;
+}
+.st-disabled {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+/* Icon & widget style */
+.st-looks {
+  display: flex;
+  gap: 14px;
+  padding: 12px;
+}
+.st-look-thumb {
+  display: flex;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #6b8cff, #b77cff 55%, #ff9a7a);
+  box-shadow: 0 0 0 0.5px var(--separator-strong);
+}

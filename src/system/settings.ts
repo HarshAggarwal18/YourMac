@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import type { IconStyle, ThemeId } from './themes';
 
 export type Appearance = 'light' | 'dark' | 'auto';
 export type DockPosition = 'bottom' | 'left' | 'right';
@@ -46,6 +47,14 @@ export interface SettingsState {
   avatarColor: string;
   appearance: Appearance;
   accent: Accent;
+  /** System-wide colour theme for windows, menus, the Dock and apps. */
+  theme: ThemeId;
+  /** 0–100, how strongly the theme tints surfaces (50 = as designed). */
+  themeStrength: number;
+  /** Colour of the Custom theme. */
+  themeColor: string;
+  iconStyle: IconStyle;
+  increaseContrast: boolean;
   wallpaper: string;
   dockSize: number;
   dockMagnification: boolean;
@@ -93,6 +102,11 @@ export const defaultSettings: Data = {
   avatarColor: '#5e5ce6',
   appearance: 'light',
   accent: 'blue',
+  theme: 'default',
+  themeStrength: 50,
+  themeColor: '#5b8def',
+  iconStyle: 'default',
+  increaseContrast: false,
   wallpaper: 'headlands',
   dockSize: 54,
   dockMagnification: true,

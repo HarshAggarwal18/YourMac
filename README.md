@@ -12,6 +12,8 @@ It isn't a Windows theme. YourMac draws the whole desktop itself and has its own
 | --- | --- |
 | ![Mission Control](docs/screenshots/mission-control.jpg) | ![Dark mode](docs/screenshots/desktop-dark.jpg) |
 
+![Lavender theme in Dark appearance: every window, sidebar and menu takes the theme colour](docs/screenshots/themes.jpg)
+
 ## Why it's built this way
 
 Earlier attempts in this repo (kept in [`legacy/tide-blood`](legacy/tide-blood)) layered a dock and overlays on top of the Windows desktop. That approach stays a theme. Windows still owns the title bars, the Start Menu and every window's behaviour, so the result never feels like a Mac.
@@ -42,6 +44,14 @@ YourMac takes the other path. It's a complete desktop written in React and TypeS
 - Full screen into its own Space.
 - Hide and Hide Others, and Force Quit.
 
+**Themes**
+- Light, Dark or Auto appearance and eight accent colours.
+- Colour themes that tint every window, title bar, sidebar, menu, the Dock, Control Center and all apps: Ocean, Lavender, Rose, Sunset, Sand, Forest, Mint and Slate.
+- Wallpaper (takes its colour from your desktop picture) and Custom (any colour), plus a tint-strength slider.
+- Icon & widget style: Default, Dark, Clear or Tinted.
+- Accessibility: Reduce transparency, Increase contrast and Reduce motion.
+- All of these are in System Settings › Appearance and Accessibility.
+
 **Overlays**
 - Spotlight with apps, files, settings, calculator, unit conversion and web search.
 - Launchpad, Mission Control with Spaces, App Exposé and the app switcher.
@@ -64,7 +74,7 @@ YourMac takes the other path. It's a complete desktop written in React and TypeS
 | Browser | Tabs and a start page. The desktop build uses a real embedded browser |
 | Calculator | Basic calculator with keyboard input |
 | Activity Monitor | Real Windows processes in the desktop build |
-| System Settings | 16 panes, including appearance, wallpaper, Dock, hot corners, displays, sound, notifications and keyboard |
+| System Settings | 16 panes, including appearance and themes, wallpaper, Dock, hot corners, displays, sound, notifications and keyboard |
 
 ## Run it
 

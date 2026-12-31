@@ -112,3 +112,28 @@ test('dragging and resizing a window keeps it intact', async ({ page }) => {
   expect(Math.round(resized.width - moved.width)).toBe(80);
   expect(Math.round(resized.height)).toBe(Math.round(moved.height));
 });
+
+test('a theme recolours windows and icons, and survives a reload', async ({ page }) => {
+  await login(page);
+  await launch(page, 'System Settings', 'settings');
+  await page.locator('.st-item:has-text("Appearance")').click();
+  const root = page.locator('html');
+  const windowBg = () => root.evaluate((el) => el.style.getPropertyValue('--window-bg'));
+  expect(await windowBg()).toBe('');
+
+  await page.locator('.st-theme:has-text("Forest")').click();
+  await expect.poll(windowBg).toMatch(/^hsl\(135 /);
+  await expect(page.locator('.st-theme:has-text("Forest")')).toHaveAttribute('aria-checked', 'true');
+
+  await page.locator('.st-look:has-text("Tinted")').click();
+  await expect(page.locator('[data-testid=dock] svg[data-look=tinted]').first()).toBeVisible();
+
+  await page.reload();
+  await login(page);
+  await expect.poll(windowBg).toMatch(/^hsl\(135 /);
+
+  await launch(page, 'System Settings', 'settings');
+  await page.locator('.st-item:has-text("Appearance")').click();
+  await page.locator('.st-theme:has-text("Default")').click();
+  await expect.poll(windowBg).toBe('');
+});
