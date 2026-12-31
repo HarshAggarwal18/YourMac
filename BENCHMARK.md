@@ -1,4 +1,6 @@
-# Tide 0.5 desktop comparison
+# Tide desktop comparison
+
+The 0.6 checklist has 29 built, 35 partial and 23 missing capabilities. The screenshot and motion measurements below refer to the earlier 0.5 build.
 
 [87 capability checks](comparison.csv) · [Runtime report](TESTING.md) · [Feature boundaries](FEATURES.md)
 

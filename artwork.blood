@@ -29,7 +29,10 @@ priv fn symbol_image(key: u32) -> u64 needs { Win } {
     }
     defer { let _ = Win.release_gfx(g) }
     let _ = Win.antialias(g,4)
-    if key >= 101 && key <= 106 { tool_art(g,key) } else if key == FILES {
+    if key == FOLDER_ART {
+        gel(g,5,34,92,90,12,0xff48c7fa,0xff1685df)
+        gel(g,5,62,182,116,12,0xff98e7ff,0xff288ee1)
+    } else if key >= 101 && key <= 106 { tool_art(g,key) } else if key == FILES {
         gel(g,4,19,84,72,17,0xff81e2ff,0xff248ada)
         gel(g,4,37,184,136,18,0xff52baff,0xff0062cc)
         gel(g,14,46,164,104,11,0xffffffff,0xffa6cdfc)
@@ -64,14 +67,16 @@ priv fn symbol_image(key: u32) -> u64 needs { Win } {
     image
 }
 
-priv fn symbols() -> Vec<u32> { [FILES,LAUNCH,FIND,CONTROL,NOTES_ICON,CAL_ICON,DOWNLOAD_ICON,BIN_ICON,CALC_ICON,PHOTO_ICON,MONITOR_ICON,OVERVIEW_ICON,SETTINGS_ICON] }
+priv const FOLDER_ART:u32 = 110
+
+priv fn symbols() -> Vec<u32> { [FILES,LAUNCH,FIND,CONTROL,NOTES_ICON,CAL_ICON,DOWNLOAD_ICON,BIN_ICON,CALC_ICON,PHOTO_ICON,MONITOR_ICON,OVERVIEW_ICON,SETTINGS_ICON,FOLDER_ART] }
 
 priv fn make_symbols(gfx: u64) -> Vec<u64> needs { Win } {
     let images: Vec<u64> = []
     let buf = Vec.filled<u16>(4096,0)
     let n = Win.module_path(0,mut buf,4096)
     let root = if n > 0 && n < 4096 { std.path.parent_in(.Windows,std.utf16.utf16_to_utf8_lossy(buf[0..n.to_u64()])) ?? "" } else { "" }
-    let names = ["harbor","grid","search","control","notes","calendar","downloads","bin","calculator","pictures","monitor","overview","settings"]
+    let names = ["harbor","grid","search","control","notes","calendar","downloads","bin","calculator","pictures","monitor","overview","settings","folder"]
     let keys = symbols()
     for i in 0..keys.len() {
         let img:u64 = 0

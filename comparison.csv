@@ -1,88 +1,88 @@
-Area,Capability,Reference,0.4,0.5,Implementation or limitation
-Dock,Three positions,Apple,Built,Built,"Bottom, left or right · motion.blood"
-Dock,Resize,Apple,Partial,Partial,Two standard sizes and automatic shrink. No drag handle
-Dock,Hover magnification,Apple,Built,Built,"Two strengths, spring interpolation · motion.blood"
-Dock,Auto-hide and reveal,Apple,Built,Built,Work area edge · win.blood
-Dock,Running app indicators,Apple,Built,Built,Dot per visible window
-Dock,Recent unpinned applications,Apple,Missing,Missing,Apple documents up to 3. Tide shows open windows only
-Dock,Drag to pin,Apple + MyDockFinder,Partial,Partial,8 drive-based paths. Native Explorer drop pending
-Dock,Drag to reorder or remove,Apple,Missing,Missing,Removal uses settings
-Dock,Drag file onto app to open,MyDockFinder,Missing,Missing,Drops add pins
-Dock,Folder stack,Apple,Partial,Partial,Up to 18 visible items in Tide Files mode
-Dock,Downloads and bin stay last,Apple,Missing,Built,Fixed last 2 visible positions · finish.blood
-Dock,Uniform app icon treatment,MyDockFinder,Missing,Built,Optional frame for running windows and pins
-Dock,Per-app custom icons,MyDockFinder,Missing,Missing,Built-in art and Windows icon lookup
-Dock,Per-app visibility profiles,MyDockFinder,Missing,Missing,Global auto-hide only
-Dock,Application progress and badges,MyDockFinder,Missing,Missing,No application-specific integration
-Dock,Grouped windows under one icon,Apple,Missing,Missing,One icon per eligible window
-Dock,Application thumbnail on hover,MyDockFinder,Partial,Partial,"Needs DWM, falls back to title"
-Dock,Live calendar icon,Apple + MyDockFinder,Missing,Built,Local day and weekday · finish.blood
-Dock,Shortcut menus,Apple,Partial,Partial,Windows and folders have contextual actions
-Material and motion,Translucent shelf,Apple,Built,Built,"Per-pixel alpha, opaque icon artwork"
-Material and motion,Independent menu text opacity,Apple,Missing,Built,"Tinted background, white text · finish.blood"
-Material and motion,Live backdrop blur,MyDockFinder,Missing,Missing,No blur sampling or adjustable radius
-Material and motion,System-wide Genie,Apple + MyDockFinder,Partial,Partial,Reversible on Tide Files only
-Material and motion,Minimize choices,MyDockFinder,Partial,Partial,3 choices for Tide Files
-Material and motion,Motion speed,Tide goal,Built,Built,3 presets · additions.blood
-Material and motion,Low motion,Apple,Built,Built,Low-motion preset and Windows preference at start
-Material and motion,GPU composition engine,MyDockFinder,Missing,Missing,GDI and GDI+ plus DWM thumbnails where available
-Material and motion,Light and dark modes,Apple + MyDockFinder,Partial,Partial,Daylight and Midnight presets. No synchronized system theme
-Menu and status,Reserve top space,Apple,Partial,Partial,Appbar registration requested. Native maximize test pending
-Menu and status,Show active app,Apple,Partial,Partial,"Title heuristic, can misidentify browser tabs"
-Menu and status,Application menu commands,Apple,Partial,Partial,Standard Win32 leaf items. No universal menu access
-Menu and status,"Clock, date, battery",Apple,Built,Built,3 independent switches · desktop.blood
-Menu and status,One-click sound and Wi-Fi shortcuts,Tide goal,Missing,Built,2 Windows Settings links in bar. No live connection or volume reading
-Menu and status,System tray mirroring,MyDockFinder,Missing,Missing,Use Windows notification area
-Menu and status,Control Center,Apple + MyDockFinder,Partial,Partial,"29 shortcuts, external handlers"
-Menu and status,In-panel volume and brightness sliders,Apple + MyDockFinder,Missing,Missing,Uses Windows controls
-Menu and status,Media playback controls,MyDockFinder,Missing,Missing,No media session connection
-Menu and status,Independent notification center,Apple,Missing,Missing,Windows handles notifications
-Menu and status,Widgets and resource monitoring,Apple + MyDockFinder,Partial,Partial,"Calendar, memory and disk. No persistent desktop widgets"
-Menu and status,Full-screen suppression,Tide goal,Built,Built,"Exact monitor bounds, optional"
-Windows and gestures,Window overview,Apple,Partial,Partial,"Up to 256 eligible windows, fallback cards under Wine"
-Windows and gestures,Overview animation,Apple,Built,Built,Enter and exit from window bounds · overview.blood
-Windows and gestures,Live previews,Apple + MyDockFinder,Partial,Partial,DWM registration unavailable on test host
-Windows and gestures,App Exposé,Apple,Partial,Partial,Shift-click filters same process only
-Windows and gestures,Trackpad swipe up,Apple,Partial,Partial,Requires manual Windows mapping to Ctrl+Alt+Up
-Windows and gestures,Finger-tracked gesture,Apple,Missing,Missing,No continuous gesture driver
-Windows and gestures,Hot corners,Apple,Partial,Partial,Upper left only
-Windows and gestures,Stage Manager,Apple,Partial,Partial,"3 groups of up to 32 windows, session only"
-Windows and gestures,Spaces strip and desktop switching,Apple,Missing,Missing,Windows Task View remains available
-Windows and gestures,Tiling and centering,Apple + Raycast,Built,Built,"Halves, quarters, thirds, center, grid · desktop.blood"
-Windows and gestures,Undo placement,Tide goal,Built,Built,One stored layout
-Windows and gestures,Multi-display bars,MyDockFinder,Partial,Partial,One set follows foreground screen
-Windows and gestures,Global traffic lights,Apple,Missing,Missing,Only Tide Files has its own three window buttons
-Windows and gestures,Desktop stacks,Apple,Missing,Missing,No reorganization of desktop files
-Files,Default Windows Explorer handoff,Tide goal,Built,Built,Dock opens user profile
-Files,Finder-style browser,Apple,Partial,Partial,"Optional Tide Files, no shell replacement"
-Files,"Icon, list, column and gallery views",Apple,Partial,Partial,4 layouts. Column view uses ancestors
-Files,Tabs and navigation history,Apple,Built,Built,Up to 8 tabs
-Files,Tags and favorites,Apple,Partial,Partial,"7 local colors, path based"
-Files,Quick Look,Apple,Partial,Partial,"Folders, text and 4 image formats in Tide Files"
-Files,PDF and video preview,Apple,Missing,Missing,Use associated applications
-Files,Rename and create folder,Apple,Built,Built,Single item · interaction.blood
-Files,Copy and move,Apple,Partial,Partial,Individual files within Tide Files
-Files,Multi-selection and batch rename,Apple,Missing,Missing,Use Explorer
-Files,Trash management,Apple,Partial,Partial,Windows Recycle Bin link
-Files,Native drag and drop within browser,Apple,Missing,Missing,Explorer remains available
-Search,Application and window launcher,Apple + Raycast,Built,Built,Start shortcuts and running windows
-Search,Ranked abbreviation search,Raycast,Built,Built,"Exact, prefix, contains, ordered letters"
-Search,Pinned suggestions,Raycast,Missing,Built,Reuses up to 8 local dock pins
-Search,Numbered result activation,Tide goal,Missing,Built,Ctrl+1 through Ctrl+7 on current page
-Search,Action menu,Raycast,Built,Built,Ctrl+K on supported entries
-Search,Window commands,Raycast,Built,Built,6 named layout actions
-Search,File search,Apple + Raycast,Partial,Partial,"Current folder and known locations, no volume index"
-Search,Calculator and conversion,Raycast,Partial,Partial,Binary arithmetic only
-Search,Grid launcher,MyDockFinder,Built,Built,Searchable 5-column grid
-Search,Clipboard history,Raycast,Missing,Missing,No clipboard collection
-Search,Text snippets,Raycast,Missing,Missing,No background typing hook
-Search,Quicklinks and aliases,Raycast,Missing,Missing,No user-defined command aliases
-Search,Extensions and AI,Raycast,Missing,Missing,No plugin runtime or external AI
-Setup and platform,Per-feature preferences,Tide goal,Partial,Partial,Presets and switches. Some tools share switches
-Setup and platform,Pause and restore,Tide goal,Built,Built,Releases appbar request. Native teardown pending
-Setup and platform,Taskbar integration,Tide goal,Partial,Partial,User can enable Windows auto-hide manually
-Setup and platform,Wallpaper,Apple,Partial,Partial,"Bundled original static picture, manual application"
-Setup and platform,Accessibility,Apple,Partial,Partial,"Keyboard navigation, no complete screen reader tree"
-Setup and platform,Apple ecosystem,Apple,Missing,Missing,"No AirDrop, Handoff, iCloud, Sidecar or iPhone Mirroring"
-Setup and platform,Signed and independently audited build,Tide goal,Missing,Missing,Unsigned experimental binary
-Setup and platform,Native Windows performance validation,Tide goal,Missing,Missing,Linux tests and Wine observations only
+Area,Capability,Reference,0.4,0.5,0.6,Implementation or limitation
+Dock,Three positions,Apple,Built,Built,Built,"Bottom, left or right · motion.blood"
+Dock,Resize,Apple,Partial,Partial,Partial,Two standard sizes and automatic shrink. No drag handle
+Dock,Hover magnification,Apple,Built,Built,Built,"Two strengths, spring interpolation · motion.blood"
+Dock,Auto-hide and reveal,Apple,Built,Built,Built,Work area edge · win.blood
+Dock,Running app indicators,Apple,Built,Built,Built,Dot per visible window
+Dock,Recent unpinned applications,Apple,Missing,Missing,Missing,Apple documents up to 3. Tide shows open windows only
+Dock,Drag to pin,Apple + MyDockFinder,Partial,Partial,Partial,8 drive-based paths. Native Explorer drop pending
+Dock,Drag to reorder or remove,Apple,Missing,Missing,Partial,Drag among user pins. Drag away and confirm removal. Built-ins stay fixed.
+Dock,Drag file onto app to open,MyDockFinder,Missing,Missing,Missing,Drops add pins
+Dock,Folder stack,Apple,Partial,Partial,Partial,Up to 18 visible items in Tide Files mode
+Dock,Downloads and bin stay last,Apple,Missing,Built,Built,Fixed last 2 visible positions · finish.blood
+Dock,Uniform app icon treatment,MyDockFinder,Missing,Built,Built,Optional frame for running windows and pins
+Dock,Per-app custom icons,MyDockFinder,Missing,Missing,Missing,Built-in art and Windows icon lookup
+Dock,Per-app visibility profiles,MyDockFinder,Missing,Missing,Missing,Global auto-hide only
+Dock,Application progress and badges,MyDockFinder,Missing,Missing,Missing,No application-specific integration
+Dock,Grouped windows under one icon,Apple,Missing,Missing,Missing,One icon per eligible window
+Dock,Application thumbnail on hover,MyDockFinder,Partial,Partial,Partial,"Needs DWM, falls back to title"
+Dock,Live calendar icon,Apple + MyDockFinder,Missing,Built,Built,Local day and weekday · finish.blood
+Dock,Shortcut menus,Apple,Partial,Partial,Partial,Windows and folders have contextual actions
+Material and motion,Translucent shelf,Apple,Built,Built,Built,"Per-pixel alpha, opaque icon artwork"
+Material and motion,Independent menu text opacity,Apple,Missing,Built,Built,"Tinted background, white text · finish.blood"
+Material and motion,Live backdrop blur,MyDockFinder,Missing,Missing,Missing,No blur sampling or adjustable radius
+Material and motion,System-wide Genie,Apple + MyDockFinder,Partial,Partial,Partial,Reversible on Tide Files only
+Material and motion,Minimize choices,MyDockFinder,Partial,Partial,Partial,3 choices for Tide Files
+Material and motion,Motion speed,Tide goal,Built,Built,Built,3 presets · additions.blood
+Material and motion,Low motion,Apple,Built,Built,Built,Low-motion preset and Windows preference at start
+Material and motion,GPU composition engine,MyDockFinder,Missing,Missing,Missing,GDI and GDI+ plus DWM thumbnails where available
+Material and motion,Light and dark modes,Apple + MyDockFinder,Partial,Partial,Partial,Daylight and Midnight presets. No synchronized system theme
+Menu and status,Reserve top space,Apple,Partial,Partial,Partial,Appbar registration requested. Native maximize test pending
+Menu and status,Show active app,Apple,Partial,Partial,Partial,"Title heuristic, can misidentify browser tabs"
+Menu and status,Application menu commands,Apple,Partial,Partial,Partial,Standard Win32 leaf items. No universal menu access
+Menu and status,"Clock, date, battery",Apple,Built,Built,Built,3 independent switches · desktop.blood
+Menu and status,One-click sound and Wi-Fi shortcuts,Tide goal,Missing,Built,Built,2 Windows Settings links in bar. No live connection or volume reading
+Menu and status,System tray mirroring,MyDockFinder,Missing,Missing,Missing,Use Windows notification area
+Menu and status,Control Center,Apple + MyDockFinder,Partial,Partial,Partial,6 media and volume commands plus 29 destinations. No integrated sliders.
+Menu and status,In-panel volume and brightness sliders,Apple + MyDockFinder,Missing,Missing,Missing,Uses Windows controls
+Menu and status,Media playback controls,MyDockFinder,Missing,Missing,Partial,"Windows app commands for previous, play/pause and next. No track metadata or native verification."
+Menu and status,Independent notification center,Apple,Missing,Missing,Missing,Search can open Windows Notification Center. No independent inbox.
+Menu and status,Widgets and resource monitoring,Apple + MyDockFinder,Partial,Partial,Partial,"Calendar, memory and disk. No persistent desktop widgets"
+Menu and status,Full-screen suppression,Tide goal,Built,Built,Built,"Exact monitor bounds, optional"
+Windows and gestures,Window overview,Apple,Partial,Partial,Partial,"Up to 256 eligible windows, fallback cards under Wine"
+Windows and gestures,Overview animation,Apple,Built,Built,Built,Enter and exit from window bounds · overview.blood
+Windows and gestures,Live previews,Apple + MyDockFinder,Partial,Partial,Partial,"DWM requests for overview, hover and strip. Unverified on Windows."
+Windows and gestures,App Exposé,Apple,Partial,Partial,Partial,Shift-click filters same process only
+Windows and gestures,Trackpad swipe up,Apple,Partial,Partial,Partial,Requires manual Windows mapping to Ctrl+Alt+Up
+Windows and gestures,Finger-tracked gesture,Apple,Missing,Missing,Missing,No continuous gesture driver
+Windows and gestures,Hot corners,Apple,Partial,Partial,Built,4 independently enabled corners with fixed actions at work-area edges.
+Windows and gestures,Stage Manager,Apple,Partial,Partial,Partial,"Drag cards into 3 groups, recall up to 32 windows each. Session only, other apps stay visible."
+Windows and gestures,Spaces strip and desktop switching,Apple,Missing,Missing,Partial,"Windows Task View and previous, next and new desktop commands. No Spaces strip."
+Windows and gestures,Tiling and centering,Apple + Raycast,Built,Built,Built,"Halves, quarters, thirds, center, grid · desktop.blood"
+Windows and gestures,Undo placement,Tide goal,Built,Built,Built,One stored layout
+Windows and gestures,Multi-display bars,MyDockFinder,Partial,Partial,Partial,One set follows foreground screen
+Windows and gestures,Global traffic lights,Apple,Missing,Missing,Missing,Only Tide Files has its own three window buttons
+Windows and gestures,Desktop stacks,Apple,Missing,Missing,Missing,No reorganization of desktop files
+Files,Default Windows Explorer handoff,Tide goal,Built,Built,Built,Dock opens user profile
+Files,Finder-style browser,Apple,Partial,Partial,Partial,"Optional Tide Files, no shell replacement"
+Files,"Icon, list, column and gallery views",Apple,Partial,Partial,Partial,4 layouts. Column view uses ancestors
+Files,Tabs and navigation history,Apple,Built,Built,Built,Up to 8 tabs
+Files,Tags and favorites,Apple,Partial,Partial,Partial,"7 local colors, path based"
+Files,Quick Look,Apple,Partial,Partial,Partial,"Folders, text and 4 image formats in Tide Files"
+Files,PDF and video preview,Apple,Missing,Missing,Missing,Use associated applications
+Files,Rename and create folder,Apple,Built,Built,Built,Single item · interaction.blood
+Files,Copy and move,Apple,Partial,Partial,Partial,Individual files within Tide Files
+Files,Multi-selection and batch rename,Apple,Missing,Missing,Missing,Use Explorer
+Files,Trash management,Apple,Partial,Partial,Partial,Windows Recycle Bin link
+Files,Native drag and drop within browser,Apple,Missing,Missing,Missing,Explorer remains available
+Search,Application and window launcher,Apple + Raycast,Built,Built,Built,Start shortcuts and running windows
+Search,Ranked abbreviation search,Raycast,Built,Built,Built,"Exact, prefix, contains, ordered letters"
+Search,Pinned suggestions,Raycast,Missing,Built,Built,Reuses up to 8 local dock pins
+Search,Numbered result activation,Tide goal,Missing,Built,Built,Ctrl+1 through Ctrl+7 on current page
+Search,Action menu,Raycast,Built,Built,Built,Ctrl+K on supported entries
+Search,Window commands,Raycast,Built,Built,Built,6 named layout actions
+Search,File search,Apple + Raycast,Partial,Partial,Partial,"Current folder and known locations, no volume index"
+Search,Calculator and conversion,Raycast,Partial,Partial,Partial,Binary arithmetic and 24 units. No currencies or general expression solver.
+Search,Grid launcher,MyDockFinder,Built,Built,Built,Searchable 5-column grid
+Search,Clipboard history,Raycast,Missing,Missing,Partial,Opens Windows clipboard history. Tide does not collect clipboard data.
+Search,Text snippets,Raycast,Missing,Missing,Missing,No background typing hook
+Search,Quicklinks and aliases,Raycast,Missing,Missing,Missing,No user-defined command aliases
+Search,Extensions and AI,Raycast,Missing,Missing,Missing,No plugin runtime or external AI
+Setup and platform,Per-feature preferences,Tide goal,Partial,Partial,Partial,30 searchable main toggles plus menu preferences. Some tools share switches.
+Setup and platform,Pause and restore,Tide goal,Built,Built,Built,Releases appbar request. Native teardown pending
+Setup and platform,Taskbar integration,Tide goal,Partial,Partial,Partial,User can enable Windows auto-hide manually
+Setup and platform,Wallpaper,Apple,Partial,Partial,Partial,"Bundled original static picture, manual application"
+Setup and platform,Accessibility,Apple,Partial,Partial,Partial,"Keyboard navigation, no complete screen reader tree"
+Setup and platform,Apple ecosystem,Apple,Missing,Missing,Missing,"No AirDrop, Handoff, iCloud, Sidecar or iPhone Mirroring"
+Setup and platform,Signed and independently audited build,Tide goal,Missing,Missing,Missing,Unsigned experimental binary
+Setup and platform,Native Windows performance validation,Tide goal,Missing,Missing,Missing,Linux tests and Wine observations only

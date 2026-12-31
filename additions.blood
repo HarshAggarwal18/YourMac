@@ -25,7 +25,10 @@ priv const NO_TOOLS: u32 = 2097152
 priv const TIDE_FOLDERS: u32 = 4194304
 priv const RAW_ICONS: u32 = 8388608
 priv const NO_STATUS: u32 = 16777216
-priv const EXTRA_MASK: u32 = 33554431
+priv const CORNER_CONTROL:u32 = 33554432
+priv const CORNER_SEARCH:u32 = 67108864
+priv const CORNER_APPS:u32 = 134217728
+priv const EXTRA_MASK: u32 = 268435455
 priv const EXTRA_DEFAULT: u32 = CURRENT | TRANSLUCENT | SHORTCUTS | STRONG | CLICK_MIN | CALENDAR | RESOURCES | PEEK | FOLLOW | APP_VIEW | SYSTEM_ICONS
 
 priv fn extra_enabled(s: Session, key: u32) -> bool { (s.bits & PAUSE) == 0 && (s.extras & key) != 0 }
@@ -70,6 +73,11 @@ priv fn add_switches(menu: u64, n: u32) needs { Win } {
         add_item(widgets,310+i,if (n & mask) == flags[i] { 8 } else { 0 },opts[i])
     }
     add_item(menu,widgets,16,"Desktop and widgets")
+    let corners = Win.menu()
+    add_item(corners,346,if (n & CORNER_CONTROL) != 0 { 8 } else { 0 },"Top right · Control Center")
+    add_item(corners,347,if (n & CORNER_SEARCH) != 0 { 8 } else { 0 },"Bottom right · Search")
+    add_item(corners,348,if (n & CORNER_APPS) != 0 { 8 } else { 0 },"Bottom left · Applications")
+    add_item(menu,corners,16,"More hot corners")
     let motion = Win.menu()
     let choices = ["Quick","Natural","Relaxed","Genie","Scale","Slide and shrink"]
     let values: Vec<u32> = [FAST,0,RELAXED,0,SCALE,SLIDE]
@@ -87,6 +95,9 @@ priv fn switch_extra(n: u32, cmd: i32) -> u32 {
         let mask = if cmd < 333 { FAST | RELAXED } else { SCALE | SLIDE }
         return (n & (EXTRA_MASK ^ mask)) | values[(cmd-330).to_u64()]
     }
+    if cmd == 346 { return n ^ CORNER_CONTROL }
+    if cmd == 347 { return n ^ CORNER_SEARCH }
+    if cmd == 348 { return n ^ CORNER_APPS }
     if cmd == 344 { return n ^ RAW_ICONS }
     if cmd == 345 { return n ^ NO_STATUS }
     if cmd == 343 { return n ^ TIDE_FOLDERS }
@@ -262,4 +273,33 @@ test "speed and effect are independent of dock edge and each other" {
     assert motion_rate(switch_extra(n,330)) > 1.0
     assert motion_rate(switch_extra(n,331)) == 1.0
     assert !valid_extras(FAST|RELAXED) && !valid_extras(SLIDE|SCALE)
+}
+
+priv fn corner_action(a:Rect,pos:Size,bits:u32,extras:u32) -> u64 {
+    if !a.hit(pos.w,pos.h) { return 0 }
+    if pos.h == a.t {
+        if pos.w == a.l && enabled(bits,HOT) && enabled(bits,OVERVIEW) { return 2 }
+        if pos.w == a.r-1 && (extras & CORNER_CONTROL) != 0 && enabled(bits,CONTROL) { return 6 }
+    }
+    if pos.h == a.b-1 {
+        if pos.w == a.l && (extras & CORNER_APPS) != 0 && enabled(bits,LAUNCH) { return 4 }
+        if pos.w == a.r-1 && (extras & CORNER_SEARCH) != 0 && enabled(bits,FIND) { return 5 }
+    }
+    0
+}
+
+test "four hot corners honor negative monitors, pause and individual switches" {
+    let a = box_at(-1920,0,1920,1040)
+    let bits = DEFAULTS | HOT
+    let n = EXTRA_DEFAULT
+    for cmd in 346i32..349 { n = switch_extra(n,cmd) }
+    assert valid_extras(n)
+    assert corner_action(a,Size { w:-1920,h:0 },bits,n) == 2
+    assert corner_action(a,Size { w:-1920,h:1039 },bits,n) == 4
+    assert corner_action(a,Size { w:-1,h:1039 },bits,n) == 5
+    let right = Size { w:-1,h:0 }
+    assert corner_action(a,right,bits,n) == 6
+    assert corner_action(a,right,bits ^ CONTROL,n) == 0
+    assert corner_action(a,right,bits | PAUSE,n) == 0
+    assert corner_action(a,right,bits,switch_extra(n,346)) == 0
 }

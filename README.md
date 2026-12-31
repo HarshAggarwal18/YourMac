@@ -1,4 +1,4 @@
-# Tide 0.5.0
+# Tide 0.6.0
 
 A modular Windows desktop companion written in Blood. This is an **unsigned
 experimental build for Windows 11 x64**. Test in a disposable VM before using
@@ -61,7 +61,35 @@ It applies to the dock, Pictures, Downloads, pinned folders, the Go menu
 and folder results in Search. Turn it off with Tide Files enabled to use
 the optional browser. This setting only affects Tide.
 
-## New in 0.5
+## New in 0.6
+
+- Press **Ctrl+Alt+Space** and type **toggle** to find the 30 main switches.
+  Choose a result to change it. **Ctrl+Alt+T → Search settings** opens the
+  same list when Search is enabled. The original menu stays available.
+- In Overview, drag an external window onto Stage 1, 2 or 3. Drop it onto
+  the same stage again to remove it. Click a populated stage to recall it.
+  Stages are session-only. The optional recent window strip requests DWM
+  previews with a title and icon fallback. Disable live previews for icons.
+- Drag a pinned path onto another pin to reorder. To unpin, drag well
+  outside the dock and confirm **Remove pin**. This does not delete files.
+  Running and built-in icons have fixed positions.
+- Control Center has Previous, Play / Pause, Next, Mute and volume buttons.
+  These send Windows app commands. Your media player must support them.
+- Use the **Windows** menu for Task View or previous, next and new desktop.
+  Search also contains these commands, Notification Center, Clipboard
+  history and Windows Quick Settings. They send fixed Windows shortcuts.
+  Release modifier keys before activation. Windows manages the data.
+  Disable Control Center to disable these commands.
+- **More hot corners** adds Search at bottom right, Applications at bottom
+  left and Control Center at top right. They start disabled. The existing
+  upper-left Overview switch remains under Status, motion and shortcuts.
+  Corners refer to the work area, which can exclude the taskbar.
+- Type conversions like `2 km to m`, `72 f to c` or `3 gib to mib`.
+  Units are mm, cm, m, km, in, ft, yd, mi, g, kg, oz, lb, s, min, h, day,
+  mb, gb, tb, mib, gib, tib, c and f. Use spaces around each term.
+- Tide Files now distinguishes ordinary folders from the file browser icon.
+
+## Changes in 0.5
 
 The dock has up to 13 built-in shortcuts, including Window Overview,
 Task Manager and Windows Settings. The calendar shows today’s date.
@@ -96,7 +124,7 @@ for up to one minute. F5 refreshes the list. Type an abbreviation such as
 `ntpd`, use arrows and Enter to launch or switch, and press Ctrl+K for
 item actions. With an external window focused, search for `move window`
 to tile it or `undo window` to restore the most recent layout. Control
-Center opens Windows settings. Device state remains under Windows control.
+Center also opens Windows settings. Device state remains under Windows control.
 
 ## Motion
 

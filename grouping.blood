@@ -1,0 +1,214 @@
+namespace tide
+
+priv fn stage_box(w:i32,u:i32,i:i32) -> Rect {
+    box_at(w/2-15*u+i*10*u,u/2,9*u,3*u)
+}
+
+priv fn stage_header(s:Session) -> bool {
+    enabled(s.bits,GROUPS) && s.work.width() >= 54*s.style.unit
+}
+
+priv fn draw_stages(s:Session) needs { Win } {
+    if !stage_header(s) { return }
+    let u = s.style.unit
+    for i in 0i32..3 {
+        let a = stage_box(s.work.width(),u,i)
+        let n = s.stages[i.to_u64()].len()
+        let hot = i == s.drop_stage
+        rounded(s.view.dc,a,if hot { s.style.accent } else { s.style.card },u)
+        label(s.view.dc,a,"Stage ${i+1}   ·   $n",if hot { 0xffffff } else { s.style.fg },1)
+    }
+}
+
+// A short click selects a window. A drag only commits on a stage target.
+priv fn overview_pointer(mut s:Session,m:Message) needs { Win } {
+    let x = m.x-s.work.l
+    let y = m.y-s.work.t
+    let target:i32 = -1
+    if stage_header(s) {
+        for i in 0i32..3 {
+            if stage_box(s.work.width(),s.style.unit,i).hit(x,y) { target = i }
+        }
+    }
+    if m.code == 0x202 {
+        let held = s.held
+        s.held = 0
+        s.drop_stage = -1
+        if held == 0 { return }
+        if target >= 0 && held != s.hub.id {
+            layout_action(mut s,held,20+target.to_u64())
+            paint_view(s)
+        } else if presentation(s,s.selected).hit(x,y) { exit_overview(mut s,held) }
+        else { paint_view(s) }
+        return
+    }
+    if s.held != 0 && (m.wp & 1) != 0 {
+        if s.drop_stage != target { s.drop_stage = target
+            paint_view(s)
+        }
+        return
+    }
+    s.held = 0
+    let click = m.code == 0x201
+    if click && target >= 0 {
+        let g = target.to_u64()
+        if s.stages[g].len() != 0 {
+            close_view(mut s)
+            layout_action(mut s,0,30+g)
+        }
+        return
+    }
+    for i in 0..s.cells.len() {
+        if presentation(s,i).hit(x,y) {
+            if s.selected != i { s.selected = i
+                paint_view(s)
+            }
+            if click { s.held = s.apps[i].hwnd }
+            return
+        }
+    }
+    if click { exit_overview(mut s,0) }
+}
+
+priv fn move_pin(mut pins:Vec<str>,from:u64,to:u64) {
+    if from >= pins.len() || to >= pins.len() || from == to { return }
+    let copy = pins.clone()
+    for i in 0..pins.len() {
+        if i == to { pins[i] = copy[from].clone() }
+        else if from <= i && i < to { pins[i] = copy[i+1].clone() }
+        else if to < i && i <= from { pins[i] = copy[i-1].clone() }
+    }
+}
+
+priv fn pin_at(s:Session,m:Message) -> i32 {
+    let i = logical_slot(s,index_at(s.lens,dock_point(s,m.x,m.y)))
+    if i < 0 || i >= first_window(s) { return -1 }
+    i-dock_modes(s.bits,s.extras).len().to_i32()
+}
+
+priv fn pin_mouse(mut s:Session,m:Message) -> bool needs { Win,std.sys.Fs } {
+    if m.hwnd != s.dock.id || !enabled(s.bits,PINS) { return false }
+    if m.code == 0x201 && pin_at(s,m) >= 0 {
+        s.pin_from = pin_at(s,m)
+        s.press = Size { w:m.x,h:m.y }
+        let _ = Win.capture(s.dock.id)
+        if Win.captured() != s.dock.id { s.pin_from = -1 }
+        return s.pin_from >= 0
+    }
+    if s.pin_from < 0 { return false }
+    if Win.captured() != m.hwnd { s.pin_from = -1
+        return false
+    }
+    if m.code == 0x200 {
+        let dest = pin_at(s,m)
+        if dest != s.pin_target { s.pin_target = dest
+            paint_dock(s)
+        }
+        return true
+    }
+    if m.code != 0x202 { return false }
+    let from = s.pin_from.to_u64()
+    s.pin_from = -1
+    s.pin_target = -1
+    let _ = Win.uncapture()
+    if from >= s.pins.len() { return true }
+    let to = pin_at(s,m)
+    if s.dock.area.hit(m.x,m.y) && to >= 0 {
+        if to.to_u64() != from { move_pin(mut s.pins,from,to.to_u64())
+            remember(s)
+            cache_pins(mut s)
+        } else if (m.x-s.press.w).abs()+(m.y-s.press.h).abs() < s.style.unit { pin_action(mut s,from) }
+    } else {
+        let a = s.dock.area
+        let pad = 3*s.style.unit
+        if !box_at(a.l-pad,a.t-pad,a.width()+2*pad,a.height()+2*pad).hit(m.x,m.y) {
+            let menu = Win.menu()
+            add_item(menu,1,0,"Remove pin")
+            add_item(menu,2,0,"Cancel")
+            if popup(menu,s.dock.id) == 1 {
+                let path = s.pins[from].clone()
+                pin_toggle(mut s,path)
+            }
+        }
+    }
+    place_dock(mut s)
+    true
+}
+
+test "drag reorder shifts intervening pins and preserves invalid drops" {
+    let a:Vec<str> = ["a","b","c","d"]
+    move_pin(mut a,0,2)
+    assert a[0]=="b" && a[1]=="c" && a[2]=="a" && a[3]=="d"
+    move_pin(mut a,2,0)
+    move_pin(mut a,0,8)
+    assert a[0]=="a" && a[1]=="b" && a[2]=="c" && a[3]=="d"
+}
+
+test "stage header targets leave a gap at different display scales" {
+    for u in [10i32,12i32,18i32,36i32] {
+        for i in 0i32..3 {
+            let a = stage_box(54*u,u,i)
+            assert a.l > 0 && a.b < 4*u && a.r < 54*u
+            assert !overlaps(a,stage_box(54*u,u,i+1))
+        }
+    }
+}
+
+// Thumbnail registrations belong to the strip window, independently of
+// Mission Control. Close each registration before replacing its window.
+priv fn reset_strip(mut s:Session) needs { Win } {
+    for id in s.strip_views { let _ = Win.detach(id) }
+    s.strip_views.clear()
+}
+
+priv fn strip_height(s:Session) -> i32 {
+    if enabled(s.bits,LIVE) { 8*s.style.unit } else { step(s) }
+}
+
+priv fn strip_preview(mut s:Session,hwnd:u64,r:Rect) -> bool needs { Win } {
+    let id:u64 = 0
+    if !enabled(s.bits,LIVE) || Win.minimized(hwnd) != 0 || Win.attach(s.strip.id,hwnd,mut id) != 0 || id == 0 { return false }
+    let size = Size {}
+    if Win.dimensions(id,mut size) == 0 && size.w > 0 && size.h > 0 {
+        let target = fit(r,size.w,size.h)
+        if Win.update(id,Thumbnail { dst:target }) == 0 {
+            s.strip_views.push(id)
+            return true
+        }
+    }
+    let _ = Win.detach(id)
+    false
+}
+
+priv fn paint_strip(mut s:Session) needs { Win } {
+    let u = s.style.unit
+    let pitch = strip_height(s)
+    let width = if enabled(s.bits,LIVE) { u*12 } else { pitch }
+    let count = std.num.min((s.work.height()-12*u)/pitch,s.apps.len().to_i32())
+    let len = count*pitch+u
+    let x = if extra_enabled(s,LEFT) { s.work.r-u-width } else { s.work.l+u }
+    let area = box_at(x,s.work.t+(s.work.height()-len)/2,width,len)
+    if count < 1 || overlaps(area,s.avoid) || !prepare(mut s.strip,area,3*u) {
+        let _ = Win.show(s.strip.id,0)
+        return
+    }
+    let dc = s.strip.dc
+    let old = Win.select(dc,s.style.font)
+    fill(dc,box_at(0,0,width,len),s.style.bg)
+    for i in 0i32..count {
+        let app = s.apps[i.to_u64()]
+        let top = i*pitch+u/2
+        let bounds = box_at(u/2,top,width-u,pitch-u/3)
+        rounded(dc,bounds,if app.hwnd == s.active { s.style.accent } else { s.style.card },2*u)
+        let show = enabled(s.bits,LIVE) && enabled(s.bits,LABELS)
+        let r = box_at(u,top+u/2,width-2*u,pitch-(if show { 3*u } else { 2*u }))
+        if !strip_preview(mut s,app.hwnd,r) {
+            icon(dc,app,r,std.num.min(3*u,r.height()))
+        }
+        if show {
+            label(dc,box_at(u,top+pitch-5*u/2,width-2*u,2*u),app_name(app.title),if app.hwnd == s.active { 0xffffff } else { s.style.fg },1)
+        }
+    }
+    let _ = Win.select(dc,old)
+    present(s.strip)
+}

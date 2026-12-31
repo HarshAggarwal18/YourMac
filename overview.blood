@@ -32,7 +32,9 @@ priv fn paint_view(s: Session) needs { Win } {
     let title = if s.apps.len() == 0 { "No open windows" } else { "Windows    ${s.apps.len()}" }
     let y = blend_i(-3*u,0,smooth(s.phase))
     label(dc,box_at(2*u,y,18*u,4*u),title,st.fg,0)
-    if s.work.width() > 48*u {
+    draw_stages(s)
+    if stage_header(s) && s.work.width() >= 88*u { label(dc,box_at(s.work.width()-26*u,y,24*u,4*u),"Drag to group · Click to recall",st.fg,2) }
+    else if !stage_header(s) && s.work.width() > 48*u {
         label(dc,box_at(s.work.width()-42*u,y,40*u,4*u),"Tab   Cycle       Enter   Open       Esc   Done",st.fg,2)
     }
     let t = smooth(s.phase)

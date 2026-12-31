@@ -26,7 +26,7 @@ priv fn match_commands(mut b: Library) {
     b.filtered.clear()
     b.at = 0
     if b.items.len() == 0 { return }
-    b.items[0].name = calc(q)
+    b.items[0].name = if q.contains(" to ") { convert_unit(q) } else { calc(q) }
     let scores: Vec<u64> = [0]
     if b.items[0].name != "" { b.filtered.push(0) }
     for i in 1..b.items.len() {
@@ -39,6 +39,8 @@ priv fn match_commands(mut b: Library) {
 
 priv fn command_title(item: Entry) -> str {
     if item.kind == Kind.Window { return "Switch to Window" }
+    if item.kind == Kind.Action && item.id >= 501 { return "Tide Settings" }
+    if item.kind == Kind.Action && item.id >= 401 { return "Windows" }
     if item.kind == Kind.Action && item.id >= 200 { return "Pinned" }
     if item.kind == Kind.Action { return if item.id == 0 { "System Settings" } else { "Command" } }
     if item.kind == Kind.Result { return "Calculator" }
@@ -76,6 +78,7 @@ priv fn load_commands(mut s: Session, force: bool) needs { Win,std.sys.Fs } {
         for e in s.catalog { list.push(Entry { name:e.name.clone(),kind:.Shortcut,path:e.path.clone() }) }
     }
     if enabled(s.bits,CONTROL) { for e in controls() { list.push(Entry { name:e.name.clone(),kind:.Action,path:e.path.clone() }) } }
+    quick_commands(mut list,s.bits)
     s.search.items = move list
     if enabled(s.bits,FILES) {
         for i in 1..locations().len() {
@@ -151,15 +154,23 @@ priv fn draw_runner(s: Session) needs { Win } {
             let slot = box_at(2*u,y+u,2*u,2*u)
             if e.kind == Kind.Window { icon(dc,App { hwnd:e.id,title:e.name.clone() },slot,2*u) }
             else {
-                let mode = if e.kind == Kind.Action && e.id >= 200 { FILES }
+                let mode = if e.kind == Kind.Action && e.id >= 501 { SETTINGS_ICON }
+                    else if e.kind == Kind.Action && e.id >= 401 { CONTROL }
+                    else if e.kind == Kind.Action && e.id >= 200 { FILES }
                     else if e.kind == Kind.Action && e.id >= 100 { OVERVIEW_ICON }
-                    else if e.kind == Kind.File || e.kind == Kind.Folder || e.id == 3 { FILES }
+                    else if e.kind == Kind.Folder { FOLDER_ART }
+                    else if e.kind == Kind.File || e.id == 3 { FILES }
                     else if e.kind == Kind.Shortcut || e.id == 4 { entry_icon(e.name) }
                     else if e.kind == Kind.Result { CALC_ICON } else { entry_icon(e.name) }
                 draw_symbol(s,dc,mode,slot)
             }
-            label(dc,box_at(5*u,y,w-20*u,4*u),e.name,fg,0)
-            label(dc,box_at(w-19*u,y,12*u,4*u),command_title(e),dim,2)
+            label(dc,box_at(5*u,y,w-24*u,4*u),e.name,fg,0)
+            if e.kind == Kind.Action && e.id >= 501 {
+                let on = enabled(s.bits,1u32 << (e.id-501).to_u32())
+                let x = w-10*u
+                rounded(dc,box_at(x,y+u,3*u,2*u),if on { s.style.accent } else { dim },2*u)
+                rounded(dc,box_at(x+2+(if on { u } else { 0 }),y+u+2,2*u-4,2*u-4),0xffffff,2*u)
+            } else { label(dc,box_at(w-19*u,y,12*u,4*u),command_title(e),dim,2) }
             label(dc,box_at(w-6*u,y,4*u,4*u),"Ctrl ${i+1}",dim,2)
         }
         if count == 0 { label(dc,box_at(0,8*u,w,h-12*u),"No results",dim,1) }
@@ -168,7 +179,7 @@ priv fn draw_runner(s: Session) needs { Win } {
     let note = if b.mode == FIND { "Search" } else { "Type to filter" }
     label(dc,box_at(2*u,h-4*u,w-23*u,4*u),note,dim,0)
     if count > 0 {
-        let hint = if b.mode == CONTROL { "Open in Settings   Enter" } else if b.items[b.filtered[b.at]].kind == Kind.Result { "Use result   Enter" } else { "Open   Enter        Actions   Ctrl K" }
+        let hint = if b.items[b.filtered[b.at]].kind == Kind.Action && b.items[b.filtered[b.at]].id >= 501 { "Toggle   Enter" } else if b.mode == CONTROL { "Open in Settings   Enter" } else if b.items[b.filtered[b.at]].kind == Kind.Result { "Use result   Enter" } else { "Open   Enter        Actions   Ctrl K" }
         label(dc,box_at(w-24*u,h-4*u,22*u,4*u),hint,fg,2)
     }
     let _ = Win.select(dc,old)
@@ -224,6 +235,14 @@ priv fn run_command(mut s: Session, actions: bool) needs { Win,std.sys.Fs } {
         launcher_filter(mut s.search)
         return
     }
+    if kind == Kind.Action && id >= 501 && id <= 530 {
+        let cfg = if s.store == "" { "" } else { std.path.join_in(.Windows,s.store,"Tide-preferences-v2.txt") }
+        let cmd = (id-500).to_i32()
+        if cmd == 17 { hide_runner(mut s,true) }
+        apply_option(mut s,cfg,cmd)
+        if s.runner.dc != 0 { load_commands(mut s,false) }
+        return
+    }
     hide_runner(mut s,true)
     if choice == 2 { reveal_in_explorer(path) }
     else if choice == 3 { pin_toggle(mut s,path) }
@@ -231,6 +250,8 @@ priv fn run_command(mut s: Session, actions: bool) needs { Win,std.sys.Fs } {
     else if kind == Kind.Window { activate_window(id) }
     else if kind == Kind.Folder && path == s.lib.home { launch(path) }
     else if kind == Kind.Folder { open_location(mut s,path) }
+    else if kind == Kind.Action && id >= 410 { play_control(s,id-410) }
+    else if kind == Kind.Action && id >= 401 { os_action(id) }
     else if kind == Kind.Action && id >= 200 {
         if enabled(s.bits,PINS) && id-200 < s.pins.len() && s.pins[id-200] == path { pin_action(mut s,id-200) }
     }
@@ -257,7 +278,15 @@ priv fn runner_input(mut s: Session, m: Message) needs { Win,std.sys.Fs } {
         if y < 6*u && m.x > a.r-6*u { hide_runner(mut s,true)
             return
         }
-        if y >= a.height()-4*u { run_command(mut s,m.x > a.r-13*u) }
+        if s.search.mode == CONTROL && y < 13*u && a.height() >= 22*u {
+            for i in 0i32..6 {
+                if control_rect(a.width(),u,i).hit(m.x-a.l,y) { play_control(s,i.to_u64()) }
+            }
+            return
+        }
+        if y >= a.height()-4*u {
+            if m.x > a.r-22*u { run_command(mut s,m.x > a.r-13*u && s.search.mode != CONTROL) }
+        }
         else if s.search.mode != FIND {
             for i in 0..n {
                 let k = s.search.at/n*n+i
@@ -340,14 +369,16 @@ priv fn launcher_cols(mode:u32) -> u64 {
 priv fn capacity(mode:u32,a:Rect,u:i32) -> u64 {
     if mode == FIND { return row_count(a,u) }
     let h = if mode == LAUNCH { 8*u } else { 5*u }
-    launcher_cols(mode)*std.num.max(1,(a.height()-11*u)/h).to_u64()
+    let pad = if mode == CONTROL && a.height() >= 22*u { 6*u } else { 0 }
+    launcher_cols(mode)*std.num.max(1,(a.height()-11*u-pad)/h).to_u64()
 }
 
 priv fn tile_box(mode:u32,a:Rect,u:i32,i:u64) -> Rect {
     let cols = launcher_cols(mode)
     let h = if mode == LAUNCH { 8*u } else { 5*u }
+    let pad = if mode == CONTROL && a.height() >= 22*u { 6*u } else { 0 }
     let w = (a.width()-2*u)/cols.to_i32()
-    box_at(u+(i%cols).to_i32()*w,7*u+(i/cols).to_i32()*h,w-4,h-4)
+    box_at(u+(i%cols).to_i32()*w,7*u+pad+(i/cols).to_i32()*h,w-4,h-4)
 }
 
 priv fn entry_icon(name:str) -> u32 {
@@ -375,6 +406,7 @@ priv fn grid_tiles(s: Session, dim:u32) needs { Win } {
     let n = capacity(b.mode,a,u)
     let first = b.at/n*n
     let count = std.num.min(n,b.filtered.len()-first)
+    if b.mode == CONTROL && a.height() >= 22*u { draw_controls(s) }
     let apps = b.mode == LAUNCH
     let light = enabled(s.bits,LIGHT)
     for i in 0..count {
@@ -411,7 +443,7 @@ priv fn fit_runner(mut s: Session) needs { Win } {
     let mode = s.search.mode
     let n = s.search.filtered.len().to_i32()
     let rows = if mode == LAUNCH { 11+8*std.num.clamp((n+4)/5,1,4) }
-        else if mode == CONTROL { 11+5*std.num.clamp((n+1)/2,1,6) }
+        else if mode == CONTROL { 17+5*std.num.clamp((n+1)/2,1,5) }
         else { 12+4*std.num.clamp(n,1,7) }
     let height = std.num.min(rows*u,usable(s).b-a.t-u)
     if a.height() != height && height >= 16*u {

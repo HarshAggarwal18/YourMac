@@ -1,6 +1,6 @@
 Package {
     name: "tide"
-    version: "0.5.0"
+    version: "0.6.0"
     entry: "tide.main"
     ffi: Ffi {
         symbols: [
@@ -145,6 +145,7 @@ Package {
             "SetWindowRgn",
             "ShellExecuteA",
             "ShellExecuteW",
+            "SendInput",
             "ShowWindow",
             "ShowWindowAsync",
             "StretchBlt",

@@ -150,7 +150,7 @@ priv fn draw_entry(s: Session,dc: u64, e: Entry, box: Rect, st: Style, selected:
     let x = if icons { box.l + (box.width() - d)/2 } else { box.l + u }
     let y = if icons { box.t + u/2 } else { box.t + 3*u/4 }
     if e.kind == Kind.Folder {
-        if s.gfx != 0 && s.art[0] != 0 { draw_symbol(s,dc,FILES,box_at(x,y,d,d)) }
+        if s.gfx != 0 && s.art[0] != 0 { draw_symbol(s,dc,if e.name == "Downloads" { DOWNLOAD_ICON } else { FOLDER_ART },box_at(x,y,d,d)) }
         else { folder_icon(dc,x,y,d) }
     } else if e.kind == Kind.File {
         rounded(dc, box_at(x+d/8,y,d*3/4,d), 0xf3eee7, d/5)

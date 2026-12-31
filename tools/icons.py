@@ -65,3 +65,7 @@ icon('overview',['3f7bdb','183396','0a1551'],rect(22,31,89,66,9,'url(#sun)')+rec
 icon('settings',['f1f4ff','a3aebe','78849a'],disk(100,100,78,'#384452')+''.join(f'<g transform="rotate({i*15} 100 100)">'+rect(95,22,10,21,3,'url(#ice)')+'</g>' for i in range(24))+
      disk(100,100,63,'url(#ice)')+disk(100,100,49,'#303849')+
      ''.join(f'<g transform="rotate({i*120} 100 100)">'+rect(91,46,18,58,3,'url(#ice)')+'</g>' for i in range(3))+disk(100,100,23,'url(#ice)')+disk(100,100,12,'#374251'))
+icon('folder',['95e5ff','5cbdfa','2995e7'],
+     path('M5 50Q5 31 23 31H73Q80 31 87 38L100 49H176Q195 49 195 68V142H5Z','#168bdf')+
+     rect(13,54,174,90,10,'url(#ice)')+rect(4,64,192,115,14,'#d0f5ff')+
+     rect(4,67,192,111,13,'url(#base)'),tile=False)

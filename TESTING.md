@@ -1,4 +1,4 @@
-# Verification report · Tide 0.5.0
+# Verification report · Tide 0.6.0
 
 The build host was Linux x86-64. Windows compatibility checks ran in a
 dedicated Wine 10 prefix on a 1440 × 900 virtual display with disposable
@@ -9,7 +9,7 @@ files and windows. **This release has not run on native Windows.**
 | Check | Result |
 |---|---|
 | Blood 0.0.28 check and lint | Passed, zero lint findings |
-| Blood native tests on Linux | 36 passed, 0 failed, 0 refused |
+| Blood native tests on Linux | 42 passed, 0 failed, 0 refused |
 | Linux build | Passed. The Linux entry point is a platform notice. |
 | Windows cross-build | Passed. LLVM-MinGW produced an x64 PE GUI executable. |
 | Wine self-check | Exit 20 at DWM thumbnail registration. Window creation, initial drawing setup and visibility passed. Live thumbnails remain unverified. |
@@ -24,6 +24,25 @@ rules, tab limits and history, paging, kind and hidden-file filtering, tags,
 stars, bounded text previews, shortcut collection, calculator input and
 the 29 system-action mappings. Mapping tests check labels and target
 formats. They do not launch the system handlers.
+
+## Desktop checks in 0.6
+
+The automated suite adds cases for stage targets, pin ordering in both
+directions, fixed Windows key sequences, control geometry and command
+gating, unit conversions and four work-area corners.
+
+On the Wine test desktop, dragged a Notepad card into Stage 1, observed a
+count of one and recalled the window. Reordered two disposable folder pins,
+verified the stored path order, restarted, then checked the new first tooltip.
+Typed `2 km to m` and observed 2000 metres. Searched for the recent window
+strip switch and enabled it. The strip displayed an icon and title.
+Checked the Control Center button layout. These GUI checks were performed
+across 0.6 development builds. The Wine prefix used sample files and pins.
+
+Device changes, playback, desktop creation and switching, notification and
+clipboard panels, hardware latency, live thumbnails, and Windows shell
+behavior require native testing. The fixed shortcut sequence test checks
+key order only. Use an isolated Windows 11 VM for the first run.
 
 ## Desktop checks in 0.5
 

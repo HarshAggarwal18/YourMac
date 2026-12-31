@@ -1,0 +1,147 @@
+namespace tide
+
+// The Win64 INPUT union begins at byte 8 and has 32 bytes of storage.
+@repr(C) @derive(Copy)
+priv struct KeyInput {
+    kind:u32 = 1, pad:u32 = 0, vk:u16, scan:u16 = 0, flags:u32 = 0,
+    time:u64 = 0, extra:u64 = 0, tail:u64 = 0
+}
+
+priv fn system_keys(id:u64) -> Vec<KeyInput> {
+    // Only built-in OS shortcuts. No user text or configurable key sequences.
+    let keys:Vec<u16> = match id {
+        401 => [91,9]
+        402 => [91,17,37]
+        403 => [91,17,39]
+        404 => [91,17,68]
+        405 => [91,78]
+        406 => [91,86]
+        407 => [91,65]
+        _ => []
+    }
+    let events:Vec<KeyInput> = []
+    for vk in keys { events.push(KeyInput { vk, flags: if vk == 91 || vk == 37 || vk == 39 { 1 } else { 0 } }) }
+    for i in 0..keys.len() {
+        let up = events[keys.len()-i-1]
+        up.flags = up.flags | 2
+        events.push(up)
+    }
+    events
+}
+
+priv fn os_action(id:u64) needs { Win } {
+    let seq = system_keys(id)
+    if seq.len() == 0 { return }
+    for key in [16i32,17i32,18i32,91i32,92i32] {
+        if Win.key(key) < 0 {
+            let _ = Win.alert(0,c"Release modifier keys and try again.",c"Tide",48)
+            return
+        }
+    }
+    let sent = Win.inputs(seq.len().to_u32(),seq,40)
+    if sent != seq.len().to_u32() {
+        if sent > 0 {
+            let up:Vec<KeyInput> = []
+            for i in seq.len()/2..seq.len() { up.push(seq[i]) }
+            let _ = Win.inputs(up.len().to_u32(),up,40)
+        }
+        let _ = Win.alert(0,c"Windows could not accept the shortcut.",c"Tide",48)
+    }
+}
+
+priv fn media_names() -> Vec<str> { ["Previous","Play / Pause","Next","Mute","Volume −","Volume +"] }
+
+priv fn play_control(s:Session,i:u64) needs { Win } {
+    let codes:Vec<u64> = [12,14,11,8,9,10]
+    if i < codes.len() && enabled(s.bits,CONTROL) {
+        let _ = Win.post(s.bar.id,0x319,s.bar.id,codes[i]*65536)
+    }
+}
+
+priv fn control_rect(w:i32,u:i32,i:i32) -> Rect {
+    let d = (w-2*u)/3
+    box_at(u+i%3*d,7*u+(i/3)*3*u,d-u/3,3*u-u/3)
+}
+
+priv fn draw_controls(s:Session) needs { Win } {
+    let u = s.style.unit
+    let names = media_names()
+    for i in 0i32..6 {
+        let r = control_rect(s.runner.area.width(),u,i)
+        rounded(s.runner.dc,r,if i == 1 { s.style.accent } else { s.style.bg },u)
+        label(s.runner.dc,r,names[i.to_u64()],if i == 1 { 0xffffff } else { s.style.fg },1)
+    }
+}
+
+priv fn quick_commands(mut items:Vec<Entry>,bits:u32) {
+    if enabled(bits,CONTROL) {
+        for i in 0..media_names().len() { items.push(Entry { name:media_names()[i].clone(),kind:.Action,id:410+i }) }
+        let names = ["Show desktops in Task View","Previous desktop","Next desktop","Create desktop","Notification Center","Clipboard history","Windows Quick Settings"]
+        for i in 0..names.len() { items.push(Entry { name:names[i].clone(),kind:.Action,id:401+i }) }
+    }
+    for i in 0..options().len()-1 {
+        let name = options()[i]
+        items.push(Entry { name:"Toggle $name",kind:.Action,id:501+i })
+    }
+}
+
+test "OS shortcuts are fixed, paired and released in reverse order" {
+    for i in 401u64..408 {
+        let events = system_keys(i)
+        assert events.len() == 4 || events.len() == 6
+        for k in 0..events.len()/2 {
+            let up = events[events.len()-k-1]
+            assert up.vk == events[k].vk && up.flags == (events[k].flags | 2)
+        }
+    }
+    assert system_keys(400).len() == 0 && system_keys(408).len() == 0
+}
+
+test "control panel touch targets fit and commands respect the feature toggle" {
+    for i in 0i32..6 {
+        let a = control_rect(432,12,i)
+        assert a.r <= 432 && a.b < 13*12
+        for j in 0i32..i { assert !overlaps(a,control_rect(432,12,j)) }
+    }
+    let entries:Vec<Entry> = []
+    quick_commands(mut entries,DEFAULTS ^ CONTROL)
+    assert entries.len() == 30
+    for e in entries { assert e.id >= 501 && e.id <= 530 }
+}
+
+priv fn convert_unit(query:str) -> str {
+    let parts = query.split(" ")
+    if parts.len() != 4 || parts[2] != "to" { return "" }
+    let value = std.num.parse_f64(parts[0]) catch { std.Malformed { .. } => { return "" } }
+    let src = parts[1]
+    let dst = parts[3]
+    let result:f64 = 0.0
+    if src == "c" && dst == "f" { result = value*1.8+32.0 }
+    else if src == "f" && dst == "c" { result = (value-32.0)/1.8 }
+    else {
+        let units = ["mm","cm","m","km","in","ft","yd","mi","g","kg","oz","lb","s","min","h","day","mb","gb","tb","mib","gib","tib"]
+        let factors:Vec<f64> = [0.001,0.01,1.0,1000.0,0.0254,0.3048,0.9144,1609.344,1.0,1000.0,28.349523125,453.59237,1.0,60.0,3600.0,86400.0,1000000.0,1000000000.0,1000000000000.0,1048576.0,1073741824.0,1099511627776.0]
+        let family = [0u32,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,3,3]
+        let a = units.len()
+        let b = units.len()
+        for i in 0..units.len() {
+            if units[i] == src { a = i }
+            if units[i] == dst { b = i }
+        }
+        if a >= units.len() || b >= units.len() || family[a] != family[b] { return "" }
+        result = value*(factors[a]/factors[b])
+    }
+    if !result.is_finite() { return "" }
+    if result.abs() >= 0.000001 && result.abs() < 1000000000.0 {
+        result = (result*1000000.0).round()/1000000.0
+    }
+    "= $result $dst"
+}
+
+test "Spotlight unit families and negative temperatures" {
+    assert convert_unit("1 km to m").contains("1000")
+    assert convert_unit("2 h to min").contains("120")
+    assert convert_unit("-40 f to c").contains("-40")
+    assert convert_unit("1 gib to mib").contains("1024")
+    assert convert_unit("1 kg to m") == "" && convert_unit("1 x to y") == ""
+}

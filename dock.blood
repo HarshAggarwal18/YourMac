@@ -108,6 +108,7 @@ priv fn paint_dock(s: Session) needs { Win } {
         let d = a.width()-2*pad
         if k < split {
             let j = (k-n).to_u64()
+            if s.pin_from >= 0 && s.pin_target == j.to_i32() { rounded(dc,a,s.style.accent,a.width()/2) }
             let handle = s.pin_art.get(j) ?? 0
             if handle == 0 || Win.draw_icon(dc,a.l+pad,a.t+pad,handle,d,d,0,0,3) == 0 {
                 rounded(dc,a,0x966439,a.width()/2)

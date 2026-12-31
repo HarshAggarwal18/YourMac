@@ -247,12 +247,19 @@ priv fn desktop_menu(mut s: Session, cmd: u32, path: str) needs { Win,std.sys.Fs
     } else {
         if enabled(s.bits,OVERVIEW) { add_item(menu,2,0,"Window Overview       Ctrl+Alt+Up") }
         if enabled(s.bits,TILES|GROUPS) { add_item(menu,34,0,"Window layouts…") }
+        if enabled(s.bits,CONTROL) {
+            add_item(menu,50,0,"Task View…")
+            add_item(menu,51,0,"Previous desktop")
+            add_item(menu,52,0,"Next desktop")
+            add_item(menu,53,0,"New desktop")
+        }
         if s.apps.len() > 0 { add_item(menu,0,2048,"") }
         for i in 0..s.apps.len() { add_item(menu,i+100,if s.apps[i].hwnd == owner { 8 } else { 0 },s.apps[i].title.replace("&","&&")) }
     }
     let n = pull_down(s,menu)
     if owner != 0 && owner != s.bar.id && owner != Win.shell() && owner != Win.desktop_window() { activate_window(owner) }
     if n >= 100 { choose_app(mut s,n.to_u64()-100) }
+    else if n >= 50 && n <= 53 { os_action(n.to_u64()+351) }
     else if n == 30 { settings(mut s,path) }
     else if n == 31 { launch("ms-settings:taskbar") }
     else if n == 32 { launch("ms-settings:personalization-background") }
