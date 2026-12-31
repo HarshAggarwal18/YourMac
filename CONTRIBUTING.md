@@ -49,3 +49,11 @@ npm run e2e
 ## Reporting bugs
 
 Please include your OS, whether you used the browser or the desktop build, the steps to reproduce, and what you expected to happen. Screenshots help.
+
+## Releasing
+
+1. Set the new version in `package.json`, then run `npm install` so `package-lock.json` matches.
+2. Add the version to `CHANGELOG.md` and write the release notes in `docs/releases/v<version>.md`.
+3. On GitHub, open **Releases › Draft a new release**, create the tag `v<version>`, paste the notes and publish. With the GitHub CLI, run `gh release create v<version> --title "YourMac <version>" --notes-file docs/releases/v<version>.md`.
+
+Publishing starts the CI workflow. It builds the Windows installer and zip on Windows, the Linux AppImage and the browser zip, then attaches them to the release with `SHA256SUMS.txt`.

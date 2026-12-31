@@ -87,7 +87,7 @@ Get the latest version from the [Releases page](https://github.com/HarshAggarwal
 | `YourMac-<version>-x86_64.AppImage` | Linux (x64): `chmod +x`, then run it |
 | `YourMac-<version>-web.zip` | The browser version: serve the folder with any static web server |
 
-The Windows files aren't code-signed, so SmartScreen will warn the first time. Choose **More info › Run anyway**.
+The Windows files aren't code-signed, so SmartScreen will warn the first time. Choose **More info › Run anyway**. Each release also has `SHA256SUMS.txt` with the files' checksums.
 
 ## Run it
 
@@ -110,7 +110,7 @@ npm run desktop:dev    # use the dev server (run `npm run dev` first) in a resiz
 npm run dist:win       # build an installer and a zip in release/ (run on Windows)
 ```
 
-Start with `--kiosk` to stop other windows from coming in front. CI builds the Windows installer for every push to `main` and every pull request; for a `v*` tag it attaches the installer to the GitHub release.
+Start with `--kiosk` to stop other windows from coming in front. CI builds the Windows installer for every push to `main` and every pull request. Publishing a GitHub release builds all the downloads and attaches them to it.
 
 The installer isn't code-signed, so Windows SmartScreen will warn the first time you run it.
 

@@ -3,8 +3,10 @@ name: CI
 on:
   push:
     branches: [main]
-    tags: ['v*']
   pull_request:
+  # Publishing a release builds every download and attaches it to the release.
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -50,8 +52,25 @@ jobs:
         with:
           name: windows
           path: |
-            release/*.exe
-            release/*.zip
+            release/YourMac-*-Setup.exe
+            release/YourMac-*-win.zip
+
+  linux:
+    if: github.event_name == 'release'
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run dist:linux
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: release/YourMac-*.AppImage
 
   pages:
     if: github.ref == 'refs/heads/main'
@@ -76,21 +95,26 @@ jobs:
         uses: actions/deploy-pages@v4
 
   release:
-    # A v* tag: attach the Windows installer built above to its GitHub release.
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: windows
+    if: github.event_name == 'release'
+    needs: [windows, linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: windows
-          path: windows
-      - name: Upload to the release
+          path: artifacts
+      - name: Collect the downloads
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          mkdir out
+          cp artifacts/windows/* artifacts/linux/* out/
+          (cd artifacts/web && zip -qr "../../out/YourMac-${TAG#v}-web.zip" .)
+          (cd out && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
+      - name: Attach them to the release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: |
-          ls -la windows
-          gh release upload "$GITHUB_REF_NAME" windows/*.exe --clobber
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" out/* --clobber
