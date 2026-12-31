@@ -14,6 +14,10 @@ interface PlayerState {
   playing: boolean;
   time: number;
   duration: number;
+  shuffle: boolean;
+  repeat: 'off' | 'all' | 'one';
+  setShuffle: (on: boolean) => void;
+  cycleRepeat: () => void;
   setQueue: (q: Track[], start: number) => void;
   toggle: () => void;
   next: () => void;
@@ -26,14 +30,23 @@ let audio: HTMLAudioElement | null = null;
 function el(): HTMLAudioElement {
   if (!audio) {
     audio = new Audio();
-    audio.volume = useSettings.getState().volume;
+    const s0 = useSettings.getState();
+    audio.volume = s0.muted ? 0 : s0.volume;
     audio.addEventListener('timeupdate', () => usePlayer.setState({ time: audio!.currentTime }));
     audio.addEventListener('loadedmetadata', () => usePlayer.setState({ duration: audio!.duration || 0 }));
-    audio.addEventListener('ended', () => usePlayer.getState().next());
+    audio.addEventListener('ended', () => {
+      const p = usePlayer.getState();
+      if (p.repeat === 'one') {
+        audio!.currentTime = 0;
+        void audio!.play().catch(() => undefined);
+      } else if (p.repeat === 'off' && !p.shuffle && p.index >= p.queue.length - 1) {
+        usePlayer.setState({ playing: false, time: 0 });
+      } else p.next();
+    });
     audio.addEventListener('play', () => usePlayer.setState({ playing: true }));
     audio.addEventListener('pause', () => usePlayer.setState({ playing: false }));
     useSettings.subscribe((s) => {
-      if (audio) audio.volume = s.volume;
+      if (audio) audio.volume = s.muted ? 0 : s.volume;
     });
   }
   return audio;
@@ -58,6 +71,10 @@ export const usePlayer = create<PlayerState>()((set, get) => ({
   playing: false,
   time: 0,
   duration: 0,
+  shuffle: false,
+  repeat: 'off',
+  setShuffle: (shuffle) => set({ shuffle }),
+  cycleRepeat: () => set((s) => ({ repeat: s.repeat === 'off' ? 'all' : s.repeat === 'all' ? 'one' : 'off' })),
   setQueue: (queue, start) => {
     set({ queue, index: start, time: 0 });
     void load(queue[start], true);
@@ -73,9 +90,9 @@ export const usePlayer = create<PlayerState>()((set, get) => ({
     else a.pause();
   },
   next: () => {
-    const { queue, index } = get();
+    const { queue, index, shuffle } = get();
     if (!queue.length) return;
-    const i = (index + 1) % queue.length;
+    const i = shuffle && queue.length > 1 ? (index + 1 + Math.floor(Math.random() * (queue.length - 1))) % queue.length : (index + 1) % queue.length;
     set({ index: i, time: 0 });
     void load(queue[i], true);
   },

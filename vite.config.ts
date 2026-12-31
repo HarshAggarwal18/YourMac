@@ -1,11 +1,13 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import pkg from './package.json' with { type: 'json' };
 
 // `base: './'` keeps asset URLs relative so the same build works on
 // GitHub Pages, from a file:// URL inside Electron, and on a dev server.
 export default defineConfig({
   base: './',
   plugins: [react()],
+  define: { __APP_VERSION__: JSON.stringify(pkg.version) },
   // Pre-bundle these up front so the dev server never re-optimizes mid-load
   // (which can leave two copies of React on the page).
   optimizeDeps: {

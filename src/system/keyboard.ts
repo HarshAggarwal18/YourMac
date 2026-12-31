@@ -6,6 +6,16 @@ import { activeAppId, sys } from './store';
 /** Text-editing shortcuts that an input or editor should handle natively. */
 const TEXT_KEYS = new Set(['⌘Z', '⇧⌘Z', '⌘X', '⌘C', '⌘V', '⌘A']);
 
+/**
+ * Keys a text field needs for itself: the editing shortcuts, caret movement
+ * and deletion (with or without modifiers), and any unmodified key such as
+ * Space. Menu items with these shortcuts don't fire while typing.
+ */
+function fieldKey(sc: string): boolean {
+  if (TEXT_KEYS.has(sc) || /^[⇧⌥⌘]*[←→↑↓⌫⌦]$/.test(sc)) return true;
+  return !/[⌘⌃⌥]/.test(sc) && !/^⇧?F\d+$/.test(sc);
+}
+
 let screenshotHandler: (() => void) | null = null;
 export function setScreenshotHandler(fn: () => void) {
   screenshotHandler = fn;
@@ -76,7 +86,7 @@ export function installKeyboard(): () => void {
     const menus = menuBarFor(appId, s.focusedId, s.focusedId ? s.menus[s.focusedId] : undefined);
     for (const it of shortcutItems(menus)) {
       if (!matches(e, it.shortcut!)) continue;
-      if (editable && TEXT_KEYS.has(it.shortcut!)) return;
+      if (editable && fieldKey(it.shortcut!)) return;
       handled();
       it.action!();
       return;

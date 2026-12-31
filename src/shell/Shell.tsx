@@ -14,6 +14,11 @@ const Overlays = lazy(() => import('./overlays/index'));
 export function Shell() {
   const phase = useSystem((s) => s.phase);
   useEffect(() => installKeyboard(), []);
+  // Alarms and timers ring even when the Clock window isn't open.
+  useEffect(() => {
+    const saved = localStorage.getItem('yourmac.clock');
+    if (saved && /"(alarms|timers)":\[\{/.test(saved)) void import('../apps/clock/store').then((m) => m.startClockWatcher());
+  }, []);
   return (
     <div className="shell" style={{ position: 'fixed', inset: 0, overflow: 'hidden' }} aria-hidden={phase !== 'desktop'}>
       <Wallpaper />

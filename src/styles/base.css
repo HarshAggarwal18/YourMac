@@ -81,7 +81,8 @@ img {
 }
 input:focus-visible,
 textarea:focus-visible,
-[contenteditable]:focus-visible {
+[contenteditable]:focus-visible,
+[tabindex='-1']:focus-visible {
   outline: none;
 }
 :focus-visible {

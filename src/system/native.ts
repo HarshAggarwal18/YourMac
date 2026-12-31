@@ -27,10 +27,13 @@ export interface SystemInfo {
 }
 
 export interface Metrics {
+  /** Whole-system CPU load, 0–100. */
   cpu: number;
+  /** Bytes. */
   memUsed: number;
   memTotal: number;
-  processes: { name: string; pid: number; cpu: number; memory: number }[];
+  /** Per process: cpu in percent of one core's time since the last sample, memory in bytes (working set). */
+  processes: { name: string; pid: number; cpu: number; memory: number; threads?: number }[];
 }
 
 export interface NativeBridge {
@@ -69,6 +72,8 @@ export interface NativeBridge {
   system: {
     info(): Promise<SystemInfo>;
     metrics(): Promise<Metrics>;
+    /** End a host process. Resolves false if Windows refused. */
+    endProcess(pid: number): Promise<boolean>;
     setBrightness(value: number): Promise<boolean>;
     openSettings(page: string): Promise<void>;
   };
