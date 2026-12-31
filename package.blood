@@ -1,6 +1,6 @@
 Package {
     name: "tide"
-    version: "0.4.0"
+    version: "0.5.0"
     entry: "tide.main"
     ffi: Ffi {
         symbols: [
@@ -84,6 +84,7 @@ Package {
             "GetMenuState",
             "GetMenuStringW",
             "GetMessageW",
+            "GetModuleFileNameW",
             "GetModuleHandleA",
             "GetMonitorInfoW",
             "GetPropA",

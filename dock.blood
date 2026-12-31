@@ -10,11 +10,14 @@ priv fn dock_modes(bits: u32, extras: u32) -> Vec<u32> {
         }
     }
     if (extras & NO_TOOLS) == 0 {
+        if enabled(bits,OVERVIEW) { list.push(OVERVIEW_ICON) }
         if enabled(bits,LAUNCH) { list.push(NOTES_ICON)
             list.push(CALC_ICON)
         }
         if enabled(bits,FILES) { list.push(PHOTO_ICON) }
         if (extras & (CALENDAR | RESOURCES)) != 0 { list.push(CAL_ICON) }
+        if enabled(bits,LAUNCH) { list.push(MONITOR_ICON) }
+        if enabled(bits,CONTROL) { list.push(SETTINGS_ICON) }
         list.push(DOWNLOAD_ICON)
         list.push(BIN_ICON)
     }
@@ -32,7 +35,7 @@ priv fn dock_point(s: Session, x: i32, y: i32) -> i32 {
 priv fn dock_label(s: Session) -> str {
     if s.hover < 0 { return "" }
     let keys = dock_modes(s.bits,s.extras)
-    let k = s.hover.to_u64()
+    let k = logical_slot(s,s.hover).to_u64()
     if k < keys.len() {
         if keys[k] == FILES && use_explorer(s.bits,s.extras) { return "Windows Explorer" }
         return everyday_name(keys[k])
@@ -56,52 +59,68 @@ priv fn paint_dock(s: Session) needs { Win } {
     rounded(dc,bar,if light { 0xfffffe } else { 0x928575 },radius)
     rounded(dc,box_at(bar.l+1,bar.t+1,bar.width()-2,bar.height()-2),if light { 0xece6e1 } else { 0x473c34 },radius-2)
     let keys = dock_modes(s.bits,s.extras)
+    let n = keys.len().to_i32()
     let split = first_window(s)
     let old = Win.select(dc,s.style.font)
-    if (s.extras & NO_TOOLS) == 0 && keys.len().to_i32() <= l.count {
-        let x = edge_at(l,keys.len().to_i32()-2)
-        let shift = blend_i(2*l.pitch,0,l.show.x)
-        fill(dc,orient(l,box_at(x,l.pitch/5-shift,1,2*l.pitch/3)),if light { 0xbcb4ad } else { 0x837568 })
-    }
-    if split < l.count {
-        let x = edge_at(l,split)
-        let shift = blend_i(2*l.pitch,0,l.show.x)
-        fill(dc,orient(l,box_at(x,l.pitch/5-shift,1,2*l.pitch/3)),if light { 0xbcb4ad } else { 0x837568 })
+    let tools = (s.extras & NO_TOOLS) == 0 && n <= l.count
+    let end = if tools { l.count-2 } else { l.count }
+    let shift = blend_i(2*l.pitch,0,l.show.x)
+    if tools {
+        let x = edge_at(l,end)
+        fill(dc,orient(l,box_at(x,l.pitch/6-shift,1,l.pitch)),if light { 0xbcb4ad } else { 0x837568 })
     }
     let g: u64 = 0
+    let modes = symbols()
+    let date = Rect {}
     if s.gfx != 0 && Win.graphics(dc,mut g) == 0 {
         let _ = Win.interpolation(g,3)
-        for i in 0..std.num.min(keys.len(),l.count.to_u64()) {
-            let a = slot_icon(l,i.to_i32())
-            let modes = symbols()
-            for j in 0..modes.len() {
-                if modes[j] == keys[i] && s.art[j] != 0 {
-                    let _ = Win.draw_image(g,s.art[j],a.l,a.t,a.width(),a.height())
+        let _ = Win.antialias(g,4)
+        for i in 0i32..l.count {
+            let a = slot_icon(l,i)
+            let k = slot_order(i,l.count,n,tools)
+            let d = a.width()
+            if k < n {
+                let key = keys[k.to_u64()]
+                if key != BIN_ICON && key != DOWNLOAD_ICON {
+                    gel(g,a.l+1,a.t+2,d-2,d-2,d/4,0x1810182b,0x4410182b)
                 }
+                for j in 0..modes.len() {
+                    if modes[j] == key && s.art[j] != 0 {
+                        let _ = Win.draw_image(g,s.art[j],a.l,a.t,d,d)
+                    }
+                }
+                if key == CAL_ICON { date = a }
+            } else if !extra_enabled(s,RAW_ICONS) {
+                gel(g,a.l+1,a.t+1,d-2,d-2,d/4,0xffffffff,0xffd8e2f0)
             }
         }
         let _ = Win.release_gfx(g)
     }
+    if date.width() > 0 { calendar_tile(dc,date) }
     for i in 0i32..l.count {
         let a = slot_icon(l,i)
-        if i < keys.len().to_i32() {
-            if g == 0 { label(dc,a,initials(everyday_name(keys[i.to_u64()])),s.style.fg,1) }
-        } else if i < split {
-            let j = i.to_u64()-keys.len()
+        let k = slot_order(i,l.count,n,tools)
+        if k < n {
+            if g == 0 { label(dc,a,initials(everyday_name(keys[k.to_u64()])),s.style.fg,1) }
+            continue
+        }
+        let pad = if extra_enabled(s,RAW_ICONS) { 0 } else { a.width()/8 }
+        let d = a.width()-2*pad
+        if k < split {
+            let j = (k-n).to_u64()
             let handle = s.pin_art.get(j) ?? 0
-            if handle == 0 || Win.draw_icon(dc,a.l,a.t,handle,a.width(),a.height(),0,0,3) == 0 {
+            if handle == 0 || Win.draw_icon(dc,a.l+pad,a.t+pad,handle,d,d,0,0,3) == 0 {
                 rounded(dc,a,0x966439,a.width()/2)
                 label(dc,a,initials(std.path.file_name_in(.Windows,s.pins[j]) ?? "?"),0xffffff,1)
             }
         } else {
-            let item = s.apps[(i-split).to_u64()]
-            icon(dc,item,a,a.width())
+            let item = s.apps[(k-split).to_u64()]
+            icon(dc,item,a,d)
             if enabled(s.bits,DOTS) {
                 let x = (edge_at(l,i)+edge_at(l,i+1))/2
-                let y = l.pitch/16-blend_i(2*l.pitch,0,l.show.x)
-                let d = std.num.max(3,l.pitch/14)
-                let w = if item.hwnd == s.active { 2*d } else { d }
-                rounded(dc,orient(l,box_at(x-w/2,y,w,d)),if w > d { s.style.accent } else { s.style.fg },d)
+                let y = l.pitch/12-shift
+                let dot = std.num.max(3,l.pitch/12)
+                rounded(dc,orient(l,box_at(x-dot/2,y,dot,dot)),s.style.fg,dot)
             }
         }
     }
@@ -148,7 +167,7 @@ priv fn reset_hover(mut s: Session) needs { Win } {
 
 priv fn place_dock(mut s: Session) needs { Win } {
     let n = first_window(s) + s.apps.len().to_i32()
-    let pitch = step(s)
+    let pitch = s.style.unit * (if enabled(s.bits,LARGE) { 5 } else { 4 })
     let previous = s.lens.count
     let area = layout_dock(s.work,n,pitch,s.extras & (LEFT | RIGHT),mut s.lens)
     let b = shelf(s.lens)
@@ -198,10 +217,10 @@ priv fn dock_input(mut s: Session, m: Message, click: bool) needs { Win, std.sys
     }
     if i < 0 { return }
     let keys = dock_modes(s.bits,s.extras)
-    let k = i.to_u64()
+    let k = logical_slot(s,i).to_u64()
     let split = first_window(s).to_u64()
     if k < keys.len() {
-        if keys[k] >= 101 && keys[k] <= 106 { everyday(mut s,keys[k])
+        if keys[k] >= 101 && keys[k] <= 109 { everyday(mut s,keys[k])
             return
         }
         if keys[k] == FILES && use_explorer(s.bits,s.extras) && (!enabled(s.bits,FILES) || (s.minimized_page == 0 && !s.animating && Win.key(16) >= 0)) {
@@ -232,7 +251,7 @@ test "disabled pages never shift a pinned or running shortcut onto a different a
     let list = dock_modes(FIND|FILES,SHORTCUTS | NO_TOOLS)
     assert list.len() == 2 && list[1] == FIND
     assert dock_modes(DEFAULTS,NO_TOOLS).len() == 1
-    assert dock_modes(DEFAULTS,EXTRA_DEFAULT).len() == 10
+    assert dock_modes(DEFAULTS,EXTRA_DEFAULT).len() == 13
 }
 
 priv fn stabilize(mut apps: Vec<App>, old: Vec<App>) {

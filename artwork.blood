@@ -1,6 +1,6 @@
 namespace tide
 
-// GDI+ uses ARGB colors. Rasterize the four Tide glyphs once at high
+// GDI+ uses ARGB colors. Rasterize the fallback glyphs once at high
 // resolution. During pointer motion we only sample the cached surfaces.
 priv fn gel(g: u64, x: i32, y: i32, w: i32, h: i32, r: i32, top: u32, bottom: u32) needs { Win } {
     let path: u64 = 0
@@ -64,11 +64,24 @@ priv fn symbol_image(key: u32) -> u64 needs { Win } {
     image
 }
 
-priv fn symbols() -> Vec<u32> { [FILES,LAUNCH,FIND,CONTROL,NOTES_ICON,CAL_ICON,DOWNLOAD_ICON,BIN_ICON,CALC_ICON,PHOTO_ICON] }
+priv fn symbols() -> Vec<u32> { [FILES,LAUNCH,FIND,CONTROL,NOTES_ICON,CAL_ICON,DOWNLOAD_ICON,BIN_ICON,CALC_ICON,PHOTO_ICON,MONITOR_ICON,OVERVIEW_ICON,SETTINGS_ICON] }
 
 priv fn make_symbols(gfx: u64) -> Vec<u64> needs { Win } {
     let images: Vec<u64> = []
-    for name in symbols() { images.push(if gfx != 0 { symbol_image(name) } else { 0 }) }
+    let buf = Vec.filled<u16>(4096,0)
+    let n = Win.module_path(0,mut buf,4096)
+    let root = if n > 0 && n < 4096 { std.path.parent_in(.Windows,std.utf16.utf16_to_utf8_lossy(buf[0..n.to_u64()])) ?? "" } else { "" }
+    let names = ["harbor","grid","search","control","notes","calendar","downloads","bin","calculator","pictures","monitor","overview","settings"]
+    let keys = symbols()
+    for i in 0..keys.len() {
+        let img:u64 = 0
+        if root != "" && gfx != 0 {
+            let path = std.path.join_in(.Windows,root,"assets\\dock\\${names[i]}.png")
+            if Win.load_image(wide(path),mut img) != 0 { img = 0 }
+        }
+        if img == 0 && gfx != 0 { img = symbol_image(keys[i]) }
+        images.push(img)
+    }
     images
 }
 

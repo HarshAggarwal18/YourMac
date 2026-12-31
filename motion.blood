@@ -67,17 +67,17 @@ priv fn orient(l: Lens, a: Rect) -> Rect {
 priv fn slot_icon(l: Lens, i: i32) -> Rect {
     let left = edge_at(l,i)
     let right = edge_at(l,i+1)
-    let d = std.num.max(1,right-left-l.pitch/5)
+    let d = std.num.max(1,right-left-l.pitch*11/48)
     let lift = std.num.max(0,right-left-l.pitch)/6
-    let y = l.pitch/6+lift - blend_i(l.pitch*2,0,l.show.x)
+    let y = l.pitch/4+lift - blend_i(l.pitch*2,0,l.show.x)
     orient(l,box_at((left+right-d)/2,y,d,d))
 }
 
 priv fn shelf(l: Lens) -> Rect {
-    let pad = l.pitch/10
+    let pad = l.pitch/6
     let left = edge_at(l,0)-pad
     let right = edge_at(l,l.count)+pad
-    orient(l,box_at(left,blend_i(-2*l.pitch,0,l.show.x),right-left,l.pitch+l.pitch/16))
+    orient(l,box_at(left,blend_i(-2*l.pitch,0,l.show.x),right-left,l.pitch*31/24))
 }
 
 priv fn index_at(l: Lens, along: i32) -> i32 {
@@ -89,7 +89,7 @@ priv fn index_at(l: Lens, along: i32) -> i32 {
 
 priv fn layout_dock(work: Rect, count: i32, pitch: i32, side: u32, mut l: Lens) -> Rect {
     let extent = if side != 0 { work.height() } else { work.width() }
-    let inset = pitch / 7
+    let inset = pitch / 9
     let room = std.num.max(1,extent-2*inset)
     // Keep zoom headroom even on small displays.
     l.pitch = std.num.max(pitch*2/3,std.num.min(pitch,room/(count+3)))

@@ -1,0 +1,107 @@
+namespace tide
+
+priv fn text_width(dc:u64,font:u64,text:str) -> i32 needs { Win } {
+    if text == "" { return 0 }
+    let previous = Win.select(dc,font)
+    let r = Rect {}
+    let chars = wide(text)
+    let _ = Win.text(dc,chars,chars.len().to_i32()-1,mut r,0xc20)
+    let _ = Win.select(dc,previous)
+    r.width()
+}
+
+priv fn bar_height(u:i32) -> i32 { 5*u/2 }
+
+// The final two utilities stay together even when the dock is full.
+// Every input path, including hover and the secondary menu, uses this map.
+priv fn slot_order(i:i32,count:i32,keys:i32,tools:bool) -> i32 {
+    if !tools || count < keys || keys < 3 || i < keys-2 || i >= count { return i }
+    if i >= count-2 { return keys+i-count }
+    i+2
+}
+
+priv fn logical_slot(s:Session,i:i32) -> i32 {
+    slot_order(i,s.lens.count,dock_modes(s.bits,s.extras).len().to_i32(),(s.extras & NO_TOOLS) == 0)
+}
+
+priv fn calendar_tile(dc:u64,a:Rect) needs { Win } {
+    let today = LocalTime {}
+    Win.now(mut today)
+    let d = a.width()
+    let days = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"]
+    if today.weekday >= 7 { return }
+    for i in 0i32..2 {
+        let size = if i == 0 { d*29/100 } else { d*61/100 }
+        let font = Win.font(-size,0,0,0,if i == 0 { 600 } else { 400 },0,0,0,1,0,0,4,0,c"Segoe UI")
+        if font == 0 { continue }
+        let old = Win.select(dc,font)
+        if i == 0 { label(dc,box_at(a.l,a.t+d/20,d,d/3),days[today.weekday.to_u64()],0x3030ed,1) }
+        else { label(dc,box_at(a.l,a.t+d*29/100,d,d*65/100),"${today.day}",0x211913,1) }
+        let _ = Win.select(dc,old)
+        let _ = Win.delete(font)
+    }
+}
+
+test "terminal dock utilities stay last without changing application or pin actions" {
+    for count in [10i32,13i32,16i32,35i32] {
+        for i in 0i32..count {
+            let idx = slot_order(i,count,13,true)
+            assert idx >= 0 && idx < count
+            if count >= 13 && i >= count-2 { assert idx == 13+i-count }
+            for j in 0i32..i { assert slot_order(j,count,13,true) != idx }
+            assert slot_order(i,count,13,false) == i
+        }
+    }
+    assert slot_order(-1,16,13,true) == -1
+}
+
+test "desktop dimensions at 96 DPI and utility preferences" {
+    let l = Lens {}
+    let area = layout_dock(box_at(0,0,1440,900),13,48,0,mut l)
+    assert area.b == 895 && shelf(l).height() == 62
+    assert slot_icon(l,4).width() == 37 && bar_height(12) == 30
+    for cmd in [344i32,345i32] {
+        let n = switch_extra(EXTRA_DEFAULT,cmd)
+        assert valid_extras(n) && n != EXTRA_DEFAULT
+        assert switch_extra(n,cmd) == EXTRA_DEFAULT
+    }
+}
+
+// The trailing shortcuts and the time share one measured anchor for paint and input.
+priv fn status_edge(s:Session) -> i32 needs { Win } {
+    let u = s.style.unit
+    s.work.width()-2*u-std.num.min(22*u,text_width(s.bar.dc,s.style.font,s.time))
+}
+
+priv fn status_links(s:Session) -> bool {
+    enabled(s.bits,CONTROL) && !extra_enabled(s,NO_STATUS) && s.work.width() >= 48*s.style.unit
+}
+
+// The bar is painted white on black. Rebuild coverage from the glyph
+// luminance to avoid colored ClearType fringes over arbitrary wallpaper.
+priv fn bar_pixel(pixel:u32) -> u32 {
+    let v = ((pixel & 255)+2*((pixel>>8) & 255)+((pixel>>16) & 255))/4
+    let a = 100+155*v/255
+    a*16777216+v*65793
+}
+
+priv fn glass_bar(p:Panel) -> bool needs { Win } {
+    let n = p.area.width().to_u64()*p.area.height().to_u64()
+    if n == 0 || n > 4000000 { return false }
+    let data = Vec.filled<u32>(n,0)
+    let bytes = (4*n).to_i32()
+    let _ = Win.select(p.dc,p.old)
+    defer { let _ = Win.select(p.dc,p.bitmap) }
+    if Win.read_pixels(p.bitmap,bytes,mut data) != bytes { return false }
+    for i in 0..n { data[i] = bar_pixel(data[i]) }
+    Win.write_pixels(p.bitmap,bytes.to_u32(),data) == bytes
+}
+
+test "desktop bar keeps solid type over tinted wallpaper" {
+    assert bar_pixel(0) == 0x64000000
+    assert bar_pixel(0xffffff) == 0xffffffff
+    for i in 0u32..256 {
+        let p = bar_pixel(i*65793)
+        assert (p & 255) == i && (p>>24) >= i
+    }
+}

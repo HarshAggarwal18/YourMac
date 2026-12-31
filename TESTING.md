@@ -1,4 +1,4 @@
-# Verification report · Tide 0.4.0
+# Verification report · Tide 0.5.0
 
 The build host was Linux x86-64. Windows compatibility checks ran in a
 dedicated Wine 10 prefix on a 1440 × 900 virtual display with disposable
@@ -9,7 +9,7 @@ files and windows. **This release has not run on native Windows.**
 | Check | Result |
 |---|---|
 | Blood 0.0.28 check and lint | Passed, zero lint findings |
-| Blood native tests on Linux | 32 passed, 0 failed, 0 refused |
+| Blood native tests on Linux | 36 passed, 0 failed, 0 refused |
 | Linux build | Passed. The Linux entry point is a platform notice. |
 | Windows cross-build | Passed. LLVM-MinGW produced an x64 PE GUI executable. |
 | Wine self-check | Exit 20 at DWM thumbnail registration. Window creation, initial drawing setup and visibility passed. Live thumbnails remain unverified. |
@@ -24,6 +24,22 @@ rules, tab limits and history, paging, kind and hidden-file filtering, tags,
 stars, bounded text previews, shortcut collection, calculator input and
 the 29 system-action mappings. Mapping tests check labels and target
 formats. They do not launch the system handlers.
+
+## Desktop checks in 0.5
+
+- Captured 0.4 and 0.5 with the same desktop geometry. See [measurements](BENCHMARK.md).
+- Checked the redesigned dock at rest and zoomed, date tile, menu text, tooltip,
+  Control Center, Search from the bar, dock and Ctrl+Alt+Space, and placement
+  of a running window between utilities and Downloads.
+- Typed `ntpd` and used Ctrl+1 to launch Wine Notepad. Revealed the dock
+  over it, opened Overview with the dock button, saw the fallback icon card,
+  dismissed it and centered Notepad via Search. Ctrl+Alt+Up did not open
+  the overview in this virtual desktop. Verify hotkey conflicts on Windows.
+- This pass did not validate native Windows Settings handlers, live previews,
+  multi-monitor DPI, touchpad mapping, appbar negotiation, startup behavior,
+  Explorer drag-and-drop or long sessions. No independent security review.
+- The new tests cover slot mapping, dimensions and preference round trips,
+  menu alpha and pin ranking. They do not imply that all 87 checklist items passed.
 
 ## Desktop checks in 0.4
 

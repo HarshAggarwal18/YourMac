@@ -96,6 +96,7 @@ priv extern service Win {
     fn post(hwnd: u64, code: u32, wp: u64, lp: u64) -> i32 = "PostMessageW"
     fn memory(mut data: Memory) -> i32 = "GlobalMemoryStatusEx"
     fn disk(@ptr path: [u16], mut free: u64, mut total: u64, physical: u64) -> i32 = "GetDiskFreeSpaceExW"
+    fn module_path(module:u64,@ptr mut buf:[u16],size:u32) -> u32 = "GetModuleFileNameW"
     fn instance(name: u64) -> u64 = "GetModuleHandleA"
     fn cursor(inst: u64, id: u64) -> u64 = "LoadCursorA"
     fn register(cls: WindowClass) -> u16 = "RegisterClassA"
@@ -372,7 +373,7 @@ priv struct Session {
     bits: u32, bar: Panel, dock: Panel, strip: Panel, view: Panel,
     style: Style, work: Rect = Rect {}, apps: Vec<App>, cells: Vec<Rect>,
     thumbs: Vec<u64>, targets: Vec<Rect>, selected: u64 = 0, start: u64 = 0,
-    hover: i32 = -1, active: u64 = 0, time: str, suppressed: bool = false, avoid: Rect = Rect {}
+    calendar_day:u16 = 0, hover: i32 = -1, active: u64 = 0, time: str, suppressed: bool = false, avoid: Rect = Rect {}
 }
 
 priv fn icon(dc: u64, app: App, slot: Rect, size: i32) needs { Win } {
@@ -418,7 +419,7 @@ priv fn paint_shell(mut s: Session) needs { Win } {
     let st = s.style
     let u = st.unit
     let a = s.work
-    if !s.suppressed && enabled(s.bits, BAR) && (s.avoid.t >= a.t+2*u || !overlaps(box_at(a.l, a.t, a.width(), 3 * u), s.avoid)) && prepare(mut s.bar, box_at(a.l, a.t, a.width(), 3 * u), 0) {
+    if !s.suppressed && enabled(s.bits, BAR) && (s.avoid.t >= a.t+2*u || !overlaps(box_at(a.l, a.t, a.width(), bar_height(u)), s.avoid)) && prepare(mut s.bar, box_at(a.l, a.t, a.width(), bar_height(u)), 0) {
         paint_bar(mut s)
     } else { let _ = Win.show(s.bar.id, 0) }
     place_dock(mut s)
@@ -444,7 +445,10 @@ priv fn refresh(mut s: Session, force: bool) needs { Win } {
     let time = if enabled(s.bits, BAR) { status(s.bits) } else { "" }
     let apps = if !hide && (enabled(s.bits, DOCK | STAGE) || (enabled(s.bits, BAR) && enabled(s.bits, ACTIVE))) { list_apps() } else { [] }
     if s.apps.len() > 0 && apps != s.apps { stabilize(mut apps,s.apps) }
-    if force || avoid != s.avoid || active != s.active || apps != s.apps || area != s.work || time != s.time || hide != s.suppressed {
+    let local = LocalTime {}
+    if (s.extras & (CALENDAR|RESOURCES)) != 0 { Win.now(mut local) }
+    if force || s.calendar_day != local.day || avoid != s.avoid || active != s.active || apps != s.apps || area != s.work || time != s.time || hide != s.suppressed {
+        s.calendar_day = local.day
         s.avoid = avoid
         s.work = area
         s.apps = move apps
@@ -761,7 +765,7 @@ priv fn handle(mut s: Session, m: Message, path: str) needs { Win, std.sys.Fs } 
         dismiss_peek(mut s)
         if Win.visible(s.today.id) != 0 {
             let _ = Win.show(s.today.id,0)
-            if m.hwnd == s.today.id || (m.hwnd == s.bar.id && m.x >= s.work.r-22*s.style.unit) { return }
+            if m.hwnd == s.today.id || (m.hwnd == s.bar.id && m.x >= s.bar.area.l+status_edge(s)) { return }
         }
     }
     if m.code == 0x312 {
@@ -795,7 +799,7 @@ priv fn handle(mut s: Session, m: Message, path: str) needs { Win, std.sys.Fs } 
                 file_menu(mut s,path)
                 return
             }
-            let i = if dock { index_at(s.lens,along)-first_window(s) } else { (along-s.style.unit/2)/step(s) }
+            let i = if dock { logical_slot(s,index_at(s.lens,along))-first_window(s) } else { (along-s.style.unit/2)/step(s) }
             if i >= 0 && i.to_u64() < s.apps.len() && enabled(s.bits,TILES | GROUPS) {
                 let hwnd = s.apps[i.to_u64()].hwnd
                 window_menu(mut s,hwnd)
@@ -900,6 +904,9 @@ priv fn desktop() -> u8 needs { Win, std.sys.Env, std.sys.Fs } {
     let _ = Win.mark(s.runner.id,c"TideFiles",1)
     let _ = Win.mark(s.runner.id,c"TideSearch",1)
     let _ = Win.mark(s.hub.id,c"TideFiles",1)
+    s.bar.rgba = true
+    let _ = Win.mark(s.bar.id,c"TideSurface",1)
+    let _ = Win.set(s.bar.id,-20,0x80080)
     s.dock.rgba = true
     let _ = Win.mark(s.dock.id,c"TideSurface",1)
     s.ghost.rgba = true

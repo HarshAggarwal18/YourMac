@@ -1,14 +1,14 @@
-# Tide 0.4.0
+# Tide 0.5.0
 
 A modular Windows desktop companion written in Blood. This is an **unsigned
 experimental build for Windows 11 x64**. Test in a disposable VM before using
 it with personal files. Keep Windows security controls enabled.
 
-[Feature comparison](FEATURES.md) · [Test results and Windows checks](TESTING.md) · [Design inventory](ROADMAP.md)
+[Measured comparison](BENCHMARK.md) · [Feature comparison](FEATURES.md) · [Test results and Windows checks](TESTING.md) · [Design inventory](ROADMAP.md)
 
 ## Get started
 
-Extract the Windows archive and run **Tide.exe** as a normal user. No installer
+Extract the whole Windows archive, leaving **assets/dock** next to the executable. Run **Tide.exe** as a normal user. No installer
 or sign-in is required. Windows Explorer, Start, Snap and the taskbar stay in place.
 
 **Ctrl+Alt+T** opens preferences. Start with the light appearance and
@@ -59,7 +59,26 @@ minimized Tide Files, the next click restores it.
 **Desktop and widgets → Open folders in Windows Explorer** is on by default.
 It applies to the dock, Pictures, Downloads, pinned folders, the Go menu
 and folder results in Search. Turn it off with Tide Files enabled to use
-the optional browser shown in the recording. This setting only affects Tide.
+the optional browser. This setting only affects Tide.
+
+## New in 0.5
+
+The dock has up to 13 built-in shortcuts, including Window Overview,
+Task Manager and Windows Settings. The calendar shows today’s date.
+Downloads and the Recycle Bin stay at the end when all built-in icons fit.
+The dock adjusts to the available space. **Overview and appearance →
+Large icons** increases spacing from 48 to 60 px at 96 DPI.
+
+Under **Desktop and widgets**, turn off **Frame Windows icons** for the
+original Windows icons. **Sound and network shortcuts** adds two links
+to Windows Settings when Control Center is enabled. These are shortcuts,
+independent of actual volume and connection state. Turn off **Translucent
+bars** for an opaque menu bar and dock.
+
+Search suggests dock pins first on an empty query. Press **Ctrl+1** through
+**Ctrl+7** to activate the corresponding visible result. Check the name
+before activating a pinned shortcut. Disable **Pinned shortcuts** to hide
+pins from both Search and the dock.
 
 ## Active desktop
 
@@ -208,6 +227,8 @@ Native Windows builds require an x64 Visual Studio developer PowerShell,
 MSVC C++ tools, Windows SDK, Clang 16+ and lld-link. Run
 `./tools/verify-windows.ps1` or see [TESTING.md](TESTING.md). Blood's Windows
 backend is experimental.
+
+Rebuild the bundled PNGs with Python 3 and Inkscape using `python tools/icons.py`.
 
 On Linux, run `blood check`, `blood lint`, `blood test --engine native` and
 `blood build`. The host executable reports that Windows is required. For

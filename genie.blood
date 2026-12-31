@@ -242,8 +242,9 @@ test "scale and slide both end on the icon with positive dimensions" {
 priv fn material(pixel:u32,keyed:bool,glass:bool) -> u32 {
     let rgb = pixel & 0xffffff
     if keyed && rgb == 0x030201 { return 0 }
-    if glass && rgb == 0xe1e6ec { return 0xa59ca0a5 }
-    if glass && rgb == 0x343c47 { return 0xb421242b }
+    if glass && rgb == 0xfeffff { return 0x97979797 }
+    if glass && rgb == 0xe1e6ec { return 0x594c5159 }
+    if glass && rgb == 0x343c47 { return 0x86161c21 }
     pixel | 0xff000000
 }
 
@@ -251,6 +252,6 @@ test "dock material retains opaque icons and does not key out Files pixels" {
     assert material(0x030201,true,true) == 0
     assert material(0x030201,false,false) == 0xff030201
     assert material(0x007aff,true,true) == 0xff007aff
-    assert material(0xe1e6ec,true,true) == 0xa59ca0a5
+    assert material(0xe1e6ec,true,true) == 0x594c5159
     assert material(0xe1e6ec,true,false) == 0xffe1e6ec
 }

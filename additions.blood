@@ -23,7 +23,9 @@ priv const NO_RESERVE: u32 = 524288
 priv const NO_MENUS: u32 = 1048576
 priv const NO_TOOLS: u32 = 2097152
 priv const TIDE_FOLDERS: u32 = 4194304
-priv const EXTRA_MASK: u32 = 8388607
+priv const RAW_ICONS: u32 = 8388608
+priv const NO_STATUS: u32 = 16777216
+priv const EXTRA_MASK: u32 = 33554431
 priv const EXTRA_DEFAULT: u32 = CURRENT | TRANSLUCENT | SHORTCUTS | STRONG | CLICK_MIN | CALENDAR | RESOURCES | PEEK | FOLLOW | APP_VIEW | SYSTEM_ICONS
 
 priv fn extra_enabled(s: Session, key: u32) -> bool { (s.bits & PAUSE) == 0 && (s.extras & key) != 0 }
@@ -50,6 +52,8 @@ priv fn add_switches(menu: u64, n: u32) needs { Win } {
         add_item(widgets,300+i,if (n & bit) != 0 { 8 } else { 0 },names[i])
         bit *= 2
     }
+    add_item(widgets,344,if (n & RAW_ICONS) == 0 { 8 } else { 0 },"Frame Windows icons")
+    add_item(widgets,345,if (n & NO_STATUS) == 0 { 8 } else { 0 },"Sound and network shortcuts")
     add_item(widgets,343,if (n & TIDE_FOLDERS) == 0 { 8 } else { 0 },"Open folders in Windows Explorer")
     add_item(widgets,340,if (n & NO_RESERVE) == 0 { 8 } else { 0 },"Reserve top bar space")
     add_item(widgets,341,if (n & NO_MENUS) == 0 { 8 } else { 0 },"Active app menus")
@@ -83,6 +87,8 @@ priv fn switch_extra(n: u32, cmd: i32) -> u32 {
         let mask = if cmd < 333 { FAST | RELAXED } else { SCALE | SLIDE }
         return (n & (EXTRA_MASK ^ mask)) | values[(cmd-330).to_u64()]
     }
+    if cmd == 344 { return n ^ RAW_ICONS }
+    if cmd == 345 { return n ^ NO_STATUS }
     if cmd == 343 { return n ^ TIDE_FOLDERS }
     if cmd == 340 { return n ^ NO_RESERVE }
     if cmd == 341 { return n ^ NO_MENUS }
@@ -109,7 +115,7 @@ priv fn apply_style(mut s: Session) needs { Win } {
     if extra_enabled(s,VIOLET) { s.style.accent = if enabled(s.bits,LIGHT) { 0xaa3591 } else { 0xffaff0 } }
     let _ = Win.set(s.dock.id,-20,0x80080)
     Win.accept_drop(s.dock.id,if enabled(s.bits,PINS) && enabled(s.bits,DOCK) { 1 } else { 0 })
-    for hwnd in [s.bar.id,s.strip.id] {
+    for hwnd in [s.strip.id] {
         if extra_enabled(s,TRANSLUCENT) {
             let _ = Win.set(hwnd,-20,0x80080)
             let _ = Win.opacity(hwnd,0,216,2)
@@ -195,12 +201,12 @@ priv fn dock_peek(mut s: Session) needs { Win } {
     if s.hover < 0 || !extra_enabled(s,PEEK) || Win.visible(s.dock.id) == 0 { return }
     let u = s.style.unit
     let name = dock_label(s)
-    let idx = s.hover-first_window(s)
+    let idx = logical_slot(s,s.hover)-first_window(s)
     let hwnd = if idx >= 0 && idx.to_u64() < s.apps.len() { s.apps[idx.to_u64()].hwnd } else { 0 }
     let thumb: u64 = 0
     let live = hwnd != 0 && enabled(s.bits,LIVE) && Win.attach(s.peek.id,hwnd,mut thumb) == 0
-    let w = if live { 21*u } else { std.num.clamp(name.len().to_i32()+4,7,25)*u }
-    let h = if live { 16*u } else { 3*u }
+    let w = if live { 21*u } else { std.num.clamp(text_width(s.dock.dc,s.style.font,name)+u*3/2,4*u,25*u) }
+    let h = if live { 16*u } else { 2*u+u/3 }
     let side = extra_enabled(s,LEFT | RIGHT)
     let center = (edge_at(s.lens,s.hover)+edge_at(s.lens,s.hover+1))/2
     let x = if extra_enabled(s,LEFT) { s.dock.area.r+u } else if side { s.dock.area.l-u-w } else { s.dock.area.l+center-w/2 }
@@ -215,7 +221,7 @@ priv fn dock_peek(mut s: Session) needs { Win } {
     let dc = s.peek.dc
     let old = Win.select(dc,s.style.font)
     fill(dc,box_at(0,0,w,h),s.style.card)
-    label(dc,box_at(u,h-3*u,w-2*u,3*u),name,s.style.fg,1)
+    label(dc,box_at(u/2,if live { h-3*u } else { 0 },w-u,if live { 3*u } else { h }),name,s.style.fg,1)
     let _ = Win.select(dc,old)
     present(s.peek)
     if live {

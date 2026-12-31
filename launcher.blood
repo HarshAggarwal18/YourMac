@@ -39,6 +39,7 @@ priv fn match_commands(mut b: Library) {
 
 priv fn command_title(item: Entry) -> str {
     if item.kind == Kind.Window { return "Switch to Window" }
+    if item.kind == Kind.Action && item.id >= 200 { return "Pinned" }
     if item.kind == Kind.Action { return if item.id == 0 { "System Settings" } else { "Command" } }
     if item.kind == Kind.Result { return "Calculator" }
     kind_name(item)
@@ -49,7 +50,9 @@ priv fn load_commands(mut s: Session, force: bool) needs { Win,std.sys.Fs } {
         return
     }
     let list: Vec<Entry> = [Entry { kind: .Result,name:"" }]
-    if enabled(s.bits,FILES) { list.push(Entry { kind:.Action,id:3,name:"Open Files" }) }
+    if enabled(s.bits,PINS) { favorite_commands(mut list,s.pins) }
+    if enabled(s.bits,FILES) { list.push(Entry { kind:.Action,id:3,name:"Open Tide Files" }) }
+    list.push(Entry { kind:.Folder,name:"Windows Explorer",path:s.lib.home.clone() })
     if enabled(s.bits,OVERVIEW) { list.push(Entry { kind:.Action,id:2,name:"Window Overview" }) }
     if enabled(s.bits,LAUNCH) { list.push(Entry { kind:.Action,id:4,name:"Applications" }) }
     if enabled(s.bits,CONTROL) { list.push(Entry { kind:.Action,id:6,name:"Control Center" }) }
@@ -109,6 +112,7 @@ priv fn draw_symbol(s: Session, dc: u64, mode: u32, a: Rect) needs { Win } {
         if keys[i] == mode && s.art[i] != 0 { let _ = Win.draw_image(g,s.art[i],a.l,a.t,a.width(),a.height()) }
     }
     let _ = Win.release_gfx(g)
+    if mode == CAL_ICON { calendar_tile(dc,a) }
 }
 
 priv fn draw_runner(s: Session) needs { Win } {
@@ -125,11 +129,13 @@ priv fn draw_runner(s: Session) needs { Win } {
     let b = s.search
     fill(dc,box_at(0,0,w,h),bg)
     let old = Win.select(dc,s.headline)
+    if b.mode == FIND { draw_symbol(s,dc,FIND,box_at(2*u,2*u,2*u,2*u)) }
     let title = if b.mode == CONTROL { "Control Center" } else if b.mode == LAUNCH { "Applications" } else { "Search apps, windows, files and commands" }
     let prompt = if b.query == "" { title.clone() } else { b.query.clone() }
-    label(dc,box_at(2*u,0,w-10*u,6*u),prompt,if b.query == "" { dim } else { fg },0)
+    label(dc,box_at(if b.mode == FIND { 5*u } else { 2*u },0,w-12*u,6*u),prompt,if b.query == "" { dim } else { fg },0)
     let _ = Win.select(dc,s.style.font)
-    label(dc,box_at(w-6*u,0,4*u,6*u),"Esc",dim,2)
+    rounded(dc,box_at(w-5*u,2*u,3*u,2*u),line,u/2)
+    label(dc,box_at(w-5*u,2*u,3*u,2*u),"Esc",fg,1)
     fill(dc,box_at(0,6*u,w,1),line)
     let count = b.filtered.len()
     if b.mode != FIND { grid_tiles(s,dim) }
@@ -145,13 +151,16 @@ priv fn draw_runner(s: Session) needs { Win } {
             let slot = box_at(2*u,y+u,2*u,2*u)
             if e.kind == Kind.Window { icon(dc,App { hwnd:e.id,title:e.name.clone() },slot,2*u) }
             else {
-                let mode = if e.kind == Kind.File || e.kind == Kind.Folder || e.id == 3 { FILES }
+                let mode = if e.kind == Kind.Action && e.id >= 200 { FILES }
+                    else if e.kind == Kind.Action && e.id >= 100 { OVERVIEW_ICON }
+                    else if e.kind == Kind.File || e.kind == Kind.Folder || e.id == 3 { FILES }
                     else if e.kind == Kind.Shortcut || e.id == 4 { entry_icon(e.name) }
-                    else if e.kind == Kind.Result { FIND } else { CONTROL }
+                    else if e.kind == Kind.Result { CALC_ICON } else { entry_icon(e.name) }
                 draw_symbol(s,dc,mode,slot)
             }
             label(dc,box_at(5*u,y,w-20*u,4*u),e.name,fg,0)
-            label(dc,box_at(w-15*u,y,13*u,4*u),command_title(e),dim,2)
+            label(dc,box_at(w-19*u,y,12*u,4*u),command_title(e),dim,2)
+            label(dc,box_at(w-6*u,y,4*u,4*u),"Ctrl ${i+1}",dim,2)
         }
         if count == 0 { label(dc,box_at(0,8*u,w,h-12*u),"No results",dim,1) }
     }
@@ -220,7 +229,11 @@ priv fn run_command(mut s: Session, actions: bool) needs { Win,std.sys.Fs } {
     else if choice == 3 { pin_toggle(mut s,path) }
     else if choice == 4 { window_menu(mut s,id) }
     else if kind == Kind.Window { activate_window(id) }
+    else if kind == Kind.Folder && path == s.lib.home { launch(path) }
     else if kind == Kind.Folder { open_location(mut s,path) }
+    else if kind == Kind.Action && id >= 200 {
+        if enabled(s.bits,PINS) && id-200 < s.pins.len() && s.pins[id-200] == path { pin_action(mut s,id-200) }
+    }
     else if kind == Kind.Action && id >= 100 { layout_action(mut s,target,id-100) }
     else if kind == Kind.Action && id == 3 && Win.visible(s.hub.id) != 0 { show_hub(s) }
     else if kind == Kind.Action && id != 0 { shortcut(mut s,id) }
@@ -263,7 +276,13 @@ priv fn runner_input(mut s: Session, m: Message) needs { Win,std.sys.Fs } {
             }
         }
     } else if m.code == 0x100 || m.code == 0x20a {
-        if k == 13 || (k == 75 && Win.key(17) < 0) { run_command(mut s,k == 75) }
+        if m.code == 0x100 && s.search.mode == FIND && Win.key(17) < 0 && k >= 49 && k <= 55 {
+            let index = s.search.at/n*n+k-49
+            if k-49 < n && index < s.search.filtered.len() { s.search.at = index
+                run_command(mut s,false)
+            }
+        }
+        else if k == 13 || (k == 75 && Win.key(17) < 0) { run_command(mut s,k == 75) }
         else if k == 8 || (Win.key(17) < 0 && k == 65) {
             s.search.query = if k == 8 && Win.key(17) >= 0 { without_last(s.search.query) } else { "" }
             launcher_filter(mut s.search)
@@ -333,6 +352,9 @@ priv fn tile_box(mode:u32,a:Rect,u:i32,i:u64) -> Rect {
 
 priv fn entry_icon(name:str) -> u32 {
     match name {
+        "Window Overview" => OVERVIEW_ICON
+        "Task Manager" => MONITOR_ICON
+        "Settings" => SETTINGS_ICON
         "Notepad" | "Clipboard" => NOTES_ICON
         "Calculator" => CALC_ICON
         "Date and time" => CAL_ICON
@@ -397,4 +419,25 @@ priv fn fit_runner(mut s: Session) needs { Win } {
         let _ = prepare(mut s.runner,box_at(a.l,a.t,a.width(),height),2*u)
     }
     if s.runner.dc != 0 { build_shadow(mut s.popshade,s.runner,u) }
+}
+
+// Keep persisted pins local. Opening Search must not resolve background
+// links, enumerate pinned folders or activate a file association.
+priv fn favorite_commands(mut list:Vec<Entry>,pins:Vec<str>) {
+    for i in 0..pins.len() {
+        let name = std.path.file_name_in(.Windows,pins[i]) ?? "Pinned"
+        list.push(Entry { name:name.clone(),path:pins[i].clone(),kind:.Action,id:200+i })
+    }
+}
+
+test "pins lead empty search but an exact match can outrank a pinned prefix" {
+    let b = library("home","","")
+    b.items.push(Entry { kind:.Result,name:"" })
+    favorite_commands(mut b.items,[r"C:\Work\Notes.txt",r"C:\Work\Design"])
+    b.items.push(Entry { kind:.Shortcut,name:"Notes" })
+    match_commands(mut b)
+    assert b.items[b.filtered[0]].id == 200 && b.items[b.filtered[1]].id == 201
+    b.query = "notes"
+    match_commands(mut b)
+    assert b.filtered[0] == 3 && b.filtered[1] == 1
 }
