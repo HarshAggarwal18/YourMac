@@ -31,6 +31,14 @@ test('Spotlight does arithmetic', async ({ page }) => {
   await expect(page.getByTestId('spotlight')).toContainText('84');
 });
 
+test('Spotlight offers a web search when nothing else matches', async ({ page }) => {
+  await login(page);
+  await page.keyboard.press('Control+Space');
+  await page.keyboard.type('zqxj nothing matches this');
+  await expect(page.locator('.sp-row')).toHaveCount(1);
+  await expect(page.locator('.sp-row')).toContainText('Search the web for');
+});
+
 test('Terminal works with the virtual filesystem', async ({ page }) => {
   await login(page);
   await launch(page, 'Terminal', 'terminal');

@@ -52,6 +52,7 @@ function commands(): { title: string; keywords: string[]; run: () => void }[] {
     { title: set.focusMode ? 'Turn Off Do Not Disturb' : 'Turn On Do Not Disturb', keywords: ['focus', 'dnd'], run: () => set.set({ focusMode: !set.focusMode }) },
     { title: 'Empty Trash', keywords: ['trash', 'bin'], run: () => void import('../../system/menus').then((m) => m.confirmEmptyTrash()) },
     { title: 'Force Quit Applications', keywords: ['kill', 'task manager'], run: () => sys().setOverlay('forcequit') },
+    { title: 'About This Mac', keywords: ['version', 'system information', 'specs'], run: () => sys().launch('about') },
   ];
 }
 
@@ -243,9 +244,11 @@ function SpotlightPanel({ closing }: { closing: boolean }) {
     });
 
     out.sort((a, b) => b.score - a.score);
-    const top = out[0];
+    // Only a real match is promoted to Top Hit; otherwise it stays in its own
+    // group (with nothing else matching, that leaves the web search row).
+    const top = out[0] && out[0].score > 0 ? out[0] : undefined;
     const grouped: Result[] = [];
-    if (top && top.score > 0) grouped.push({ ...top, group: 'Top Hit' });
+    if (top) grouped.push({ ...top, group: 'Top Hit' });
     for (const g of GROUP_ORDER.slice(1)) {
       grouped.push(...out.filter((r) => r.group === g && r !== top).slice(0, g === 'Documents' ? 8 : 5));
     }
