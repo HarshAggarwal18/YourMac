@@ -3,6 +3,7 @@ import '@fontsource-variable/inter';
 import '@fontsource-variable/jetbrains-mono';
 import './styles/tokens.css';
 import './styles/base.css';
+import './styles/apps.css';
 
 const root = createRoot(document.getElementById('root')!);
 document.documentElement.dataset.theme = 'light';

@@ -43,7 +43,8 @@ export interface SystemState {
   openWindow(appId: string, props?: Record<string, unknown>): string | undefined;
   activate(appId: string): void;
   focus(id: string | null): void;
-  close(id: string): void;
+  /** Close a window. A window with unsaved changes may veto this unless forced. */
+  close(id: string, force?: boolean): void;
   remove(id: string): void;
   minimize(id: string): void;
   restore(id: string): void;
@@ -73,6 +74,18 @@ export interface SystemState {
   setQuickLook(q: SystemState['quickLook']): void;
   showAlert(a: AlertState | null): void;
   setExternalApps(apps: ExternalApp[]): void;
+}
+
+const closeGuards = new Map<string, () => boolean>();
+
+/**
+ * Let a window veto closing, e.g. to ask about unsaved changes. The guard
+ * returns true to allow the close; otherwise it should close the window
+ * itself later with close(id, true).
+ */
+export function setCloseGuard(id: string, guard: (() => boolean) | null) {
+  if (guard) closeGuards.set(id, guard);
+  else closeGuards.delete(id);
 }
 
 let seq = 0;
@@ -238,9 +251,14 @@ export const useSystem = create<SystemState>()((set, get) => ({
     }));
   },
 
-  close(id) {
+  close(id, force = false) {
     const w = get().windows[id];
     if (!w || !live(w)) return;
+    if (!force) {
+      const guard = closeGuards.get(id);
+      if (guard && !guard()) return;
+    }
+    closeGuards.delete(id);
     if (w.fullscreen) {
       // Leave the full-screen space first so the desktop doesn't stay empty.
       const home = w.homeSpace ?? get().spaces[0].id;
@@ -485,6 +503,7 @@ export const useSystem = create<SystemState>()((set, get) => ({
   toggleOverlay: (o) => set((s) => ({ overlay: s.overlay === o ? null : o, contextMenu: null })),
 
   notify(n) {
+    if (n.appId && settings().mutedApps.includes(n.appId)) return;
     const notice: Notice = { ...n, id: uid('note'), time: Date.now() };
     set((s) => ({
       notices: [notice, ...s.notices].slice(0, 50),

@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppIcon, FileIcon, FolderIcon } from '../icons/AppIcon';
+import { AppIcon, FileIcon, FolderIcon, NativeAppIcon } from '../icons/AppIcon';
 import { fs, IMAGE_EXT, onFsChange, paths, type FsEntry } from '../system/fs';
 import { useSettings } from '../system/settings';
 import { isEditable, matches } from '../system/shortcuts';
 import { sys, useSystem } from '../system/store';
 import type { MenuItem } from '../system/types';
-import { newFolderIn, openEntry } from './open';
+import { canAccept, dropInto } from './dnd';
+import { folderSymbol, newFolderIn, openEntry } from './open';
 import { useScreen } from './useScreen';
 import { WALLPAPERS } from '../system/wallpapers';
 import './desktop.css';
@@ -15,7 +16,8 @@ const CELL_H = 100;
 
 export function entryIcon(e: FsEntry, size: number) {
   if (e.app) return <AppIcon id={e.app} size={size} />;
-  if (e.kind === 'dir') return <FolderIcon size={size} />;
+  if (e.external) return <NativeAppIcon src={e.icon} size={size} />;
+  if (e.kind === 'dir') return <FolderIcon size={size} symbol={folderSymbol(e.path)} />;
   return <FileIcon size={size} ext={paths.extname(e.name)} />;
 }
 
@@ -318,6 +320,23 @@ export function DesktopIcons() {
       className="desktop-icons"
       data-finder-dir={fs.dirs.desktop}
       onPointerDown={onBackgroundDown}
+      onDragOver={(e) => {
+        if (!canAccept(e)) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = e.altKey || e.ctrlKey ? 'copy' : 'move';
+      }}
+      onDrop={(e) => {
+        if (!canAccept(e)) return;
+        e.preventDefault();
+        const at = { x: e.clientX - CELL_W / 2, y: e.clientY - 36 };
+        void dropInto(fs.dirs.desktop, e, e.altKey || e.ctrlKey).then((made) => {
+          if (!made.length) return;
+          const pos = { ...useSettings.getState().desktopIcons };
+          made.forEach((p, i) => (pos[p] = { x: Math.max(0, Math.min(scr.w - CELL_W, at.x + i * 12)), y: Math.max(28, Math.min(scr.h - CELL_H, at.y + i * 12)) }));
+          useSettings.getState().set({ desktopIcons: pos });
+          setSelected(new Set(made));
+        });
+      }}
       onContextMenu={(e) => {
         e.preventDefault();
         if (e.target === rootRef.current) {
@@ -336,6 +355,20 @@ export function DesktopIcons() {
             data-path={e.path}
             data-drop-dir={e.kind === 'dir' ? e.path : undefined}
             onPointerDown={onIconDown(e, x, y)}
+            onDragOver={(ev) => {
+              if (e.kind !== 'dir' || !canAccept(ev)) return;
+              ev.preventDefault();
+              ev.stopPropagation();
+              ev.currentTarget.classList.add('drop-target');
+            }}
+            onDragLeave={(ev) => ev.currentTarget.classList.remove('drop-target')}
+            onDrop={(ev) => {
+              if (e.kind !== 'dir' || !canAccept(ev)) return;
+              ev.preventDefault();
+              ev.stopPropagation();
+              ev.currentTarget.classList.remove('drop-target');
+              void dropInto(e.path, ev, ev.altKey || ev.ctrlKey);
+            }}
             onDoubleClick={() => openEntry(e)}
             onContextMenu={(ev) => {
               ev.preventDefault();

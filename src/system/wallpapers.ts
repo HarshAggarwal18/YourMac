@@ -51,6 +51,7 @@ export async function loadCustomWallpaper(): Promise<string | undefined> {
 }
 export async function saveCustomWallpaper(dataUrl: string) {
   await set('yourmac.wallpaper.custom', dataUrl);
+  window.dispatchEvent(new Event('yourmac:wallpaper'));
 }
 
 /** Average luminance of the top strip of an image, for menu bar contrast. */

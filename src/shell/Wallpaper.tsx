@@ -9,7 +9,11 @@ export function Wallpaper({ blur = 0 }: { blur?: number }) {
   const theme = useTheme();
   const [custom, setCustom] = useState<string | undefined>();
   useEffect(() => {
-    if (id === 'custom') void loadCustomWallpaper().then(setCustom);
+    if (id !== 'custom') return;
+    const load = () => void loadCustomWallpaper().then(setCustom);
+    load();
+    window.addEventListener('yourmac:wallpaper', load);
+    return () => window.removeEventListener('yourmac:wallpaper', load);
   }, [id]);
   const wp = wallpaperById(id);
   const background =

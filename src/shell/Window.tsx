@@ -153,8 +153,9 @@ export function Window({ win, z }: { win: WindowState; z: number }) {
     if (target.closest(NO_DRAG)) return;
     if (def.titleBar === 'unified' && !target.closest('[data-drag]')) return;
     const el = outer.current!;
-    const handle = e.currentTarget as HTMLElement;
-    handle.setPointerCapture(e.pointerId);
+    // Listen on the window and capture nothing until the pointer really moves,
+    // so a plain click on a sidebar row or toolbar label still reaches it.
+    const handle = window;
     const sx = e.clientX;
     const sy = e.clientY;
     let ox = win.x;
@@ -198,6 +199,10 @@ export function Window({ win, z }: { win: WindowState; z: number }) {
       document.body.classList.remove('is-dragging');
       useShell.getState().set({ snap: null });
       if (!started) return;
+      // Swallow the click that ends a drag, but only that one.
+      const swallow = (c: MouseEvent) => c.stopPropagation();
+      window.addEventListener('click', swallow, { capture: true, once: true });
+      setTimeout(() => window.removeEventListener('click', swallow, { capture: true }), 0);
       setInteracting(false);
       el.style.width = '';
       el.style.height = '';

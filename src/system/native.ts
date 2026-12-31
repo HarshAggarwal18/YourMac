@@ -50,6 +50,8 @@ export interface NativeBridge {
     search(query: string, limit: number): Promise<FsEntry[]>;
     /** URL served by the app's own file protocol. */
     url(path: string): string;
+    /** The YourMac path of a file dropped from Windows Explorer, if it has one. */
+    pathForFile(file: File): string | null;
   };
   apps: {
     list(): Promise<ExternalApp[]>;

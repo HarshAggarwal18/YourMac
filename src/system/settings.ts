@@ -42,6 +42,7 @@ export const DEFAULT_DOCK = [
 
 export interface SettingsState {
   userName: string;
+  computerName: string;
   avatarColor: string;
   appearance: Appearance;
   accent: Accent;
@@ -73,6 +74,11 @@ export interface SettingsState {
   tags: Record<string, string[]>;
   tilingMargins: boolean;
   pcKeyLabels: boolean;
+  terminalTheme: 'basic' | 'pro' | 'homebrew' | 'ocean';
+  terminalFontSize: number;
+  /** Apps whose notifications are turned off. */
+  mutedApps: string[];
+  muted: boolean;
   set: (patch: Partial<SettingsState>) => void;
   reset: () => void;
 }
@@ -81,6 +87,7 @@ type Data = Omit<SettingsState, 'set' | 'reset'>;
 
 export const defaultSettings: Data = {
   userName: 'Guest',
+  computerName: 'YourMac',
   avatarColor: '#5e5ce6',
   appearance: 'light',
   accent: 'blue',
@@ -112,6 +119,10 @@ export const defaultSettings: Data = {
   tags: {},
   tilingMargins: false,
   pcKeyLabels: false,
+  terminalTheme: 'basic',
+  terminalFontSize: 12,
+  mutedApps: [],
+  muted: false,
 };
 
 export const useSettings = create<SettingsState>()(
