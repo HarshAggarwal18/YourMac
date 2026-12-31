@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Logo } from '../icons/AppIcon';
+import { enterImmersive } from '../system/fullscreen';
 import { power } from '../system/power';
 import { useSettings } from '../system/settings';
 import { sys, useSystem } from '../system/store';
@@ -60,6 +61,7 @@ export function LockScreen({ firstLogin }: { firstLogin: boolean }) {
   const unlock = () => {
     if (leaving) return;
     setLeaving(true);
+    void enterImmersive();
     setTimeout(() => sys().setPhase('desktop'), 380);
   };
 

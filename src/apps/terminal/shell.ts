@@ -169,7 +169,7 @@ export const COMMANDS: Record<string, Cmd> = {
         '',
         'Pipes (|), redirection (> and >>), && , ; , globs (*.txt) and ~ work.',
         'rm moves items to the Trash, so nothing is lost by accident.',
-        native ? 'Anything else runs in Windows PowerShell in the current folder.' : 'Run the desktop build to reach a real Windows shell.',
+        native ? 'Other commands run in the host shell (PowerShell on Windows); start a line with ! to always send it there.' : 'Run the desktop build to reach a real Windows shell.',
       ].join('\n'),
     ),
   }),
@@ -593,6 +593,15 @@ export interface RunIO {
 
 /** Run one input line: pipelines joined by ;, && and ||. */
 export async function runLine(line: string, ctx: ShellCtx, io: RunIO): Promise<number> {
+  // "!command" always goes to the host shell (PowerShell on Windows).
+  if (line.trimStart().startsWith('!')) {
+    const cmd = line.trimStart().slice(1).trim();
+    if (!io.runNative) {
+      io.write('yourmac: host commands need the desktop app\n', 'err');
+      return 127;
+    }
+    return cmd ? io.runNative(cmd) : 0;
+  }
   const tokens = tokenize(line, ctx.env);
   // Split into pipelines on ; && ||
   const groups: { tokens: Token[]; join: ';' | '&&' | '||' }[] = [];
@@ -611,13 +620,13 @@ export async function runLine(line: string, ctx: ShellCtx, io: RunIO): Promise<n
     if (!g.tokens.length) continue;
     if (g.join === '&&' && code !== 0) continue;
     if (g.join === '||' && code === 0) continue;
-    code = await runPipeline(g.tokens, ctx, io, line);
+    code = await runPipeline(g.tokens, ctx, io, groups.length === 1 ? line : undefined);
     ctx.env['?'] = String(code);
   }
   return code;
 }
 
-async function runPipeline(tokens: Token[], ctx: ShellCtx, io: RunIO, raw: string): Promise<number> {
+async function runPipeline(tokens: Token[], ctx: ShellCtx, io: RunIO, raw?: string): Promise<number> {
   // Redirection applies to the last stage.
   let redirect: { path: string; append: boolean } | null = null;
   const stages: Token[][] = [[]];
@@ -643,7 +652,7 @@ async function runPipeline(tokens: Token[], ctx: ShellCtx, io: RunIO, raw: strin
     if (!name) continue;
     const cmd = COMMANDS[name];
     if (!cmd) {
-      if (io.runNative && stages.length === 1 && !redirect) return io.runNative(raw);
+      if (io.runNative && stages.length === 1 && !redirect) return io.runNative(raw ?? words.map((w) => (/\s/.test(w) ? `"${w}"` : w)).join(' '));
       io.write(`zsh: command not found: ${name}\n`, 'err');
       return 127;
     }

@@ -5,6 +5,7 @@ import { AppIcon } from '../../icons/AppIcon';
 import { Avatar } from '../../shell/Screens';
 import { fs, formatSize, type Volume } from '../../system/fs';
 import { useBattery, useOnline } from '../../system/hooks';
+import { enterImmersive, leaveImmersive } from '../../system/fullscreen';
 import { native } from '../../system/native';
 import { power } from '../../system/power';
 import { ACCENTS, useSettings, type Accent, type HotCornerAction } from '../../system/settings';
@@ -423,6 +424,20 @@ function DisplaysPane() {
           <Toggle value={set.nightShift} onChange={(v) => set.set({ nightShift: v })} />
         </Row>
       </Group>
+      {!native && (
+        <Group>
+          <Row label="Full screen at login" sub="Fills the screen and lets shortcuts like Ctrl+W reach YourMac instead of the browser. Hold Esc to leave.">
+            <Toggle
+              value={set.browserFullScreen}
+              onChange={(v) => {
+                set.set({ browserFullScreen: v });
+                if (v) void enterImmersive();
+                else leaveImmersive();
+              }}
+            />
+          </Row>
+        </Group>
+      )}
       <Note>{native ? 'Brightness changes the built-in panel where Windows allows it; external monitors are dimmed with an overlay.' : 'In the browser, brightness is simulated with an overlay.'}</Note>
     </>
   );

@@ -204,8 +204,10 @@ export function Window({ win, z }: { win: WindowState; z: number }) {
       window.addEventListener('click', swallow, { capture: true, once: true });
       setTimeout(() => window.removeEventListener('click', swallow, { capture: true }), 0);
       setInteracting(false);
-      el.style.width = '';
-      el.style.height = '';
+      // Leave the inline size at what React renders next. Clearing it would
+      // stick, since React only rewrites styles whose value changed.
+      el.style.width = `${w}px`;
+      el.style.height = `${h}px`;
       if (zone) sys.tile(win.id, zone);
       else sys.setBounds(win.id, { x: nx, y: ny, w, h }, false);
     };
@@ -263,8 +265,8 @@ export function Window({ win, z }: { win: WindowState; z: number }) {
       handle.removeEventListener('pointercancel', up);
       document.body.classList.remove('is-dragging');
       setInteracting(false);
-      el.style.width = '';
-      el.style.height = '';
+      el.style.width = `${r.w}px`;
+      el.style.height = `${r.h}px`;
       sys.setBounds(win.id, r, false);
     };
     handle.addEventListener('pointermove', move);
@@ -306,6 +308,8 @@ export function Window({ win, z }: { win: WindowState; z: number }) {
       useShell.getState().set({ missionDrag: null });
       document.querySelectorAll('.space-thumb.drop').forEach((n) => n.classList.remove('drop'));
       setInteracting(false);
+      // Put the thumbnail back; React won't, as its transform didn't change.
+      el.style.transform = transform;
       if (!dragging) {
         sys.setOverlay(null);
         sys.focus(win.id);

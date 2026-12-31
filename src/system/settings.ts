@@ -63,6 +63,8 @@ export interface SettingsState {
   showDate: boolean;
   showBatteryPercent: boolean;
   reduceMotion: boolean;
+  /** In a web browser: go full screen and capture shortcuts like Ctrl+W on login. */
+  browserFullScreen: boolean;
   reduceTransparency: boolean;
   hotCorners: { tl: HotCornerAction; tr: HotCornerAction; bl: HotCornerAction; br: HotCornerAction };
   brightness: number;
@@ -108,6 +110,7 @@ export const defaultSettings: Data = {
   showDate: true,
   showBatteryPercent: false,
   reduceMotion: false,
+  browserFullScreen: true,
   reduceTransparency: false,
   hotCorners: { tl: 'none', tr: 'none', bl: 'none', br: 'none' },
   brightness: 1,

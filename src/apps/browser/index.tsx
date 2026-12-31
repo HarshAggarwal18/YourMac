@@ -6,6 +6,7 @@ import { sys } from '../../system/store';
 import type { AppProps, MenuDef } from '../../system/types';
 import { useWindow } from '../../system/window-context';
 import './browser.css';
+import { START, toUrl } from './url';
 
 /** Electron's <webview>, available in the desktop build. */
 interface WebviewEl extends HTMLElement {
@@ -28,7 +29,6 @@ interface Tab {
   loading: boolean;
 }
 
-const START = '';
 const FAVORITES: { name: string; url: string; color: string; letter: string }[] = [
   { name: 'Wikipedia', url: 'https://en.wikipedia.org/wiki/Main_Page', color: '#3a3a3c', letter: 'W' },
   { name: 'YourMac on GitHub', url: 'https://github.com/HarshAggarwal18/YourMac', color: '#24292f', letter: 'G' },
@@ -47,15 +47,6 @@ function hostOf(url: string): string {
   } catch {
     return url;
   }
-}
-
-/** Turn what was typed into a URL: a web address or a search. */
-export function toUrl(input: string): string {
-  const t = input.trim();
-  if (!t) return START;
-  if (/^(https?|data|blob|file):/i.test(t)) return t;
-  if (/^localhost(:\d+)?(\/|$)/.test(t) || /^[\w-]+(\.[\w-]+)+(:\d+)?(\/\S*)?$/.test(t)) return `https://${t}`;
-  return `https://duckduckgo.com/?q=${encodeURIComponent(t)}`;
 }
 
 export default function Browser({ windowId, props }: AppProps) {
