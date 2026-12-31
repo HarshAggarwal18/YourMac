@@ -783,7 +783,12 @@ function setPermissions() {
     cb(ours && allowed.has(permission));
   });
   // Sites in the Browser app: no camera, microphone, location or notifications.
-  session.fromPartition('persist:browser').setPermissionRequestHandler((_wc, permission, cb) => cb(permission === 'fullscreen' || permission === 'clipboard-sanitized-write'));
+  const browserSession = session.fromPartition('persist:browser');
+  browserSession.setPermissionRequestHandler((_wc, permission, cb) => cb(permission === 'fullscreen' || permission === 'clipboard-sanitized-write'));
+  // Chromium's spellchecker downloads its dictionaries from a Google CDN on
+  // Windows and Linux. YourMac makes no calls home, so it stays off.
+  appSession.setSpellCheckerEnabled(false);
+  browserSession.setSpellCheckerEnabled(false);
 }
 
 // ---------------------------------------------------------------- lifecycle
@@ -807,7 +812,7 @@ function createWindow() {
       sandbox: true,
       nodeIntegration: false,
       webviewTag: true,
-      spellcheck: true,
+      spellcheck: false,
       devTools: !app.isPackaged,
     },
   });

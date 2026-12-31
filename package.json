@@ -16,8 +16,8 @@
     "e2e": "playwright test --trace off",
     "desktop": "npm run build && electron .",
     "desktop:dev": "cross-env YOURMAC_DEV_URL=http://localhost:5173 electron .",
-    "dist:win": "npm run build && electron-builder --win --x64",
-    "dist:linux": "npm run build && electron-builder --linux"
+    "dist:win": "npm run build && electron-builder --win --x64 --publish never",
+    "dist:linux": "npm run build && electron-builder --linux --publish never"
   },
   "build": {
     "appId": "io.github.yourmac",
@@ -35,31 +35,27 @@
         "nsis",
         "zip"
       ],
-      "icon": "build/icon.png"
+      "icon": "build/icon.png",
+      "artifactName": "${productName}-${version}-win.${ext}"
     },
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
-      "perMachine": false
+      "perMachine": false,
+      "artifactName": "${productName}-${version}-Setup.${ext}"
     },
     "linux": {
       "target": [
         "AppImage"
       ],
       "icon": "build/icon.png",
-      "category": "System"
+      "category": "System",
+      "artifactName": "${productName}-${version}-x86_64.${ext}"
     }
   },
-  "dependencies": {
+  "devDependencies": {
     "@fontsource-variable/inter": "^6.0.2",
     "@fontsource-variable/jetbrains-mono": "^6.0.2",
-    "idb-keyval": "^6.3.0",
-    "lucide-react": "^1.98.0",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1",
-    "zustand": "^5.1.1"
-  },
-  "devDependencies": {
     "@playwright/test": "1.63.0",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
@@ -68,8 +64,13 @@
     "cross-env": "^10.1.0",
     "electron": "^45.8.3",
     "electron-builder": "^26.18.0",
+    "idb-keyval": "^6.3.0",
+    "lucide-react": "^1.98.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "typescript": "^7.1.2",
     "vite": "^8.4.6",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "zustand": "^5.1.1"
   }
 }

@@ -74,3 +74,23 @@ jobs:
           path: dist
       - id: deploy
         uses: actions/deploy-pages@v4
+
+  release:
+    # A pushed v* tag: attach the Windows files built above to its GitHub release.
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows
+          path: windows
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          ls -la windows
+          gh release upload "$GITHUB_REF_NAME" windows/*.exe windows/*.zip --clobber

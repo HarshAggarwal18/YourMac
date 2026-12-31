@@ -76,6 +76,19 @@ YourMac takes the other path. It's a complete desktop written in React and TypeS
 | Activity Monitor | Real Windows processes in the desktop build |
 | System Settings | 16 panes, including appearance and themes, wallpaper, Dock, hot corners, displays, sound, notifications and keyboard |
 
+## Download
+
+Get the latest version from the [Releases page](https://github.com/HarshAggarwal18/YourMac/releases):
+
+| File | For |
+| --- | --- |
+| `YourMac-<version>-Setup.exe` | Windows 10/11 installer (x64) |
+| `YourMac-<version>-win.zip` | Windows, portable: unzip and run `YourMac.exe` |
+| `YourMac-<version>-x86_64.AppImage` | Linux (x64): `chmod +x`, then run it |
+| `YourMac-<version>-web.zip` | The browser version: serve the folder with any static web server |
+
+The Windows files aren't code-signed, so SmartScreen will warn the first time. Choose **More info › Run anyway**.
+
 ## Run it
 
 You need [Node.js](https://nodejs.org/) 22 or newer.
@@ -97,7 +110,7 @@ npm run desktop:dev    # use the dev server (run `npm run dev` first) in a resiz
 npm run dist:win       # build an installer and a zip in release/ (run on Windows)
 ```
 
-Start with `--kiosk` to stop other windows from coming in front. The CI workflow builds the Windows installer on every push and attaches it as an artifact.
+Start with `--kiosk` to stop other windows from coming in front. CI builds the Windows installer for every push to `main` and every pull request; for a `v*` tag it attaches the installer to the GitHub release.
 
 The installer isn't code-signed, so Windows SmartScreen will warn the first time you run it.
 
@@ -140,6 +153,7 @@ On Windows with a Chinese, Japanese or Korean input method, Ctrl+Space may switc
 - **Brightness** controls the built-in panel of laptops through WMI. External monitors are dimmed with an overlay instead.
 - **Activity Monitor and About in a browser** can only report what a web page may know: its own memory, core count and storage quota. They say so on screen.
 - **Alarms and timers** ring only while YourMac is running.
+- **Spell checking is off in the desktop build.** Chromium would download its dictionaries from a Google server, and YourMac makes no calls home.
 - **Browser storage:** the web demo keeps everything in your browser's storage (IndexedDB), up to 512 MB. Clearing site data erases it.
 
 ## Project layout
