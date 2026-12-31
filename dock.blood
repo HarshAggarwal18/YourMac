@@ -9,6 +9,15 @@ priv fn dock_modes(bits: u32, extras: u32) -> Vec<u32> {
             if enabled(bits,mode) { list.push(mode) }
         }
     }
+    if (extras & NO_TOOLS) == 0 {
+        if enabled(bits,LAUNCH) { list.push(NOTES_ICON)
+            list.push(CALC_ICON)
+        }
+        if enabled(bits,FILES) { list.push(PHOTO_ICON) }
+        if (extras & (CALENDAR | RESOURCES)) != 0 { list.push(CAL_ICON) }
+        list.push(DOWNLOAD_ICON)
+        list.push(BIN_ICON)
+    }
     list
 }
 
@@ -25,7 +34,8 @@ priv fn dock_label(s: Session) -> str {
     let keys = dock_modes(s.bits,s.extras)
     let k = s.hover.to_u64()
     if k < keys.len() {
-        return match keys[k] { FILES => "Files", LAUNCH => "Applications", FIND => "Search", _ => "Control Center" }
+        if keys[k] == FILES && use_explorer(s.bits,s.extras) { return "Windows Explorer" }
+        return everyday_name(keys[k])
     }
     if k < first_window(s).to_u64() { return std.path.file_name_in(.Windows,s.pins[k-keys.len()]) ?? "Pinned" }
     let idx = k-first_window(s).to_u64()
@@ -41,13 +51,18 @@ priv fn paint_dock(s: Session) needs { Win } {
     let l = s.lens
     let bar = shelf(l)
     let light = enabled(s.bits,LIGHT)
-    let radius = l.pitch*2/3
+    let radius = l.pitch*3/4
     fill(dc,box_at(0,0,s.dock.area.width(),s.dock.area.height()),KEY_COLOR)
     rounded(dc,bar,if light { 0xfffffe } else { 0x928575 },radius)
     rounded(dc,box_at(bar.l+1,bar.t+1,bar.width()-2,bar.height()-2),if light { 0xece6e1 } else { 0x473c34 },radius-2)
     let keys = dock_modes(s.bits,s.extras)
     let split = first_window(s)
     let old = Win.select(dc,s.style.font)
+    if (s.extras & NO_TOOLS) == 0 && keys.len().to_i32() <= l.count {
+        let x = edge_at(l,keys.len().to_i32()-2)
+        let shift = blend_i(2*l.pitch,0,l.show.x)
+        fill(dc,orient(l,box_at(x,l.pitch/5-shift,1,2*l.pitch/3)),if light { 0xbcb4ad } else { 0x837568 })
+    }
     if split < l.count {
         let x = edge_at(l,split)
         let shift = blend_i(2*l.pitch,0,l.show.x)
@@ -58,7 +73,7 @@ priv fn paint_dock(s: Session) needs { Win } {
         let _ = Win.interpolation(g,3)
         for i in 0..std.num.min(keys.len(),l.count.to_u64()) {
             let a = slot_icon(l,i.to_i32())
-            let modes = modes()
+            let modes = symbols()
             for j in 0..modes.len() {
                 if modes[j] == keys[i] && s.art[j] != 0 {
                     let _ = Win.draw_image(g,s.art[j],a.l,a.t,a.width(),a.height())
@@ -70,7 +85,7 @@ priv fn paint_dock(s: Session) needs { Win } {
     for i in 0i32..l.count {
         let a = slot_icon(l,i)
         if i < keys.len().to_i32() {
-            if g == 0 { label(dc,a,initials(pages()[i.to_u64()]),s.style.fg,1) }
+            if g == 0 { label(dc,a,initials(everyday_name(keys[i.to_u64()])),s.style.fg,1) }
         } else if i < split {
             let j = i.to_u64()-keys.len()
             let handle = s.pin_art.get(j) ?? 0
@@ -91,8 +106,8 @@ priv fn paint_dock(s: Session) needs { Win } {
         }
     }
     let _ = Win.select(dc,old)
-    if normalize_alpha(s.dock,true) {
-        let _ = upload_layer(s.dock,if extra_enabled(s,TRANSLUCENT) { 235 } else { 255 },true)
+    if normalize_alpha(s.dock,true,extra_enabled(s,TRANSLUCENT)) {
+        let _ = upload_layer(s.dock,255,true)
     }
 }
 
@@ -186,7 +201,11 @@ priv fn dock_input(mut s: Session, m: Message, click: bool) needs { Win, std.sys
     let k = i.to_u64()
     let split = first_window(s).to_u64()
     if k < keys.len() {
-        if keys[k] == FILES && !enabled(s.bits,FILES) { launch("shell:MyComputerFolder")
+        if keys[k] >= 101 && keys[k] <= 106 { everyday(mut s,keys[k])
+            return
+        }
+        if keys[k] == FILES && use_explorer(s.bits,s.extras) && (!enabled(s.bits,FILES) || (s.minimized_page == 0 && !s.animating && Win.key(16) >= 0)) {
+            launch(s.lib.home)
             return
         }
         let names = modes()
@@ -209,10 +228,11 @@ priv fn dock_input(mut s: Session, m: Message, click: bool) needs { Win, std.sys
 }
 
 test "disabled pages never shift a pinned or running shortcut onto a different action" {
-    assert dock_modes(DEFAULTS,SHORTCUTS).len() == 4
-    let list = dock_modes(FIND|FILES,SHORTCUTS)
+    assert dock_modes(DEFAULTS,SHORTCUTS | NO_TOOLS).len() == 4
+    let list = dock_modes(FIND|FILES,SHORTCUTS | NO_TOOLS)
     assert list.len() == 2 && list[1] == FIND
-    assert dock_modes(DEFAULTS,0).len() == 1
+    assert dock_modes(DEFAULTS,NO_TOOLS).len() == 1
+    assert dock_modes(DEFAULTS,EXTRA_DEFAULT).len() == 10
 }
 
 priv fn stabilize(mut apps: Vec<App>, old: Vec<App>) {

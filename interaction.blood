@@ -47,12 +47,15 @@ priv fn launch(path: str) needs { Win } {
 }
 
 priv fn expand_hub(mut s: Session, full: bool) -> bool needs { Win } {
-    let a = s.work
-    let u = s.style.unit
-    let w = if full { a.width() } else { std.num.min(88*u, a.width() - 2*u) }
-    let h = if full { a.height() } else { std.num.min(54*u, a.height() - 2*u) }
-    if w < 400 || h < 310 { return false }
-    prepare(mut s.hub,box_at(a.l+(a.width()-w)/2,a.t+(a.height()-h)/2,w,h),2*u)
+    let a = usable(s)
+    let dest = if full { a } else if s.last_area.width() > 0 && s.last_area.l >= a.l && s.last_area.r <= a.r && s.last_area.t >= a.t && s.last_area.b <= a.b { s.last_area } else { folder_size(s) }
+    if dest.width() < 400 || dest.height() < 310 { return false }
+    let _ = Win.show(s.shade.id,0)
+    if !prepare(mut s.hub,dest,2*s.style.unit) { return false }
+    if !full { build_shadow(mut s.shade,s.hub,s.style.unit) }
+    else { clear_buffer(mut s.shade) }
+    if Win.visible(s.hub.id) != 0 { show_hub(s) }
+    true
 }
 
 priv fn show_page(mut s: Session, mode: u32) needs { Win, std.sys.Fs } {
@@ -68,8 +71,7 @@ priv fn show_page(mut s: Session, mode: u32) needs { Win, std.sys.Fs } {
     s.minimized_page = 0
     if !restore {
         s.lib.mode = mode
-        s.lib.view = 0
-        s.lib.icons = mode == LAUNCH || mode == CONTROL
+
         reset_filter(mut s.lib)
         load_page(mut s.lib,s.bits)
     }
@@ -288,7 +290,15 @@ priv fn browse_key(mut s: Session, m: Message) needs { Win, std.sys.Fs } {
         return
     }
     if Win.key(17) < 0 {
-        let id: u64 = match key { 84 => 13, 87 => 14, 9 => 15, 78 => 20, 86 => 21, 67 => 24, 88 => 25, 49 | 50 => 2, _ => 0 }
+        if key >= 49 && key <= 52 {
+            let view = key-49
+            if view == 3 && !enabled(s.bits,LOOK) { return }
+            s.lib.icons = view == 1
+            s.lib.view = if view >= 2 { view } else { 0 }
+            s.lib.preview = false
+            return
+        }
+        let id: u64 = match key { 84 => 13, 87 => 14, 9 => 15, 78 => 20, 86 => 21, 67 => 24, 88 => 25, _ => 0 }
         command(mut s,id)
         return
     }
@@ -328,34 +338,10 @@ priv fn browse_mouse(mut s: Session, m: Message) needs { Win, std.sys.Fs } {
     let x = m.x-s.hub.area.l
     let y = m.y-s.hub.area.t
     if x < 0 || y < 0 { return }
-    if y < 4*u && x < 8*u {
-        if x < 7*u/2 { close_hub(mut s,false) }
-        else if x < 11*u/2 { close_hub(mut s,true) }
-        else {
-            let full = s.work.width() != a.w
-            if !expand_hub(mut s,full) { close_hub(mut s,false) }
-        }
+    if y < 8*u || x < a.x-u { file_navigation(mut s,m,a,x,y)
         return
     }
     if s.lib.editing != 0 { return }
-    if x < a.x-u {
-        if y >= 5*u && y < 17*u { show_page(mut s,modes()[((y-5*u)/(3*u)).to_u64()]) }
-        if y >= 20*u && y < 41*u && enabled(s.bits,FILES) {
-            let idx = ((y-20*u)/(3*u)).to_u64()
-            let path = if idx == 0 { s.lib.home.clone() } else { std.path.join_in(std.path.host_flavor(),s.lib.home,locations()[idx]) }
-            navigate(mut s.lib,path)
-            s.lib.mode = FILES
-            reset_filter(mut s.lib)
-            read_folder(mut s.lib)
-        }
-        return
-    }
-    if y < 4*u {
-        if x >= a.w-8*u { more(mut s) }
-        else if x >= a.w-15*u { view_menu(mut s) }
-        else if x >= a.x && x < a.x+9*u { command(mut s,10+((x-a.x)/(3*u)).to_u64()) }
-        return
-    }
     if s.lib.preview { s.lib.preview = false
         return
     }
@@ -391,4 +377,16 @@ priv fn browse_mouse(mut s: Session, m: Message) needs { Win, std.sys.Fs } {
             return
         }
     }
+}
+
+priv fn pin_toggle(mut s: Session, path: str) needs { Win,std.sys.Fs } {
+    if !enabled(s.bits,PINS) { return }
+    if s.pins.len() >= 8 && !s.pins.contains(path) {
+        let _ = Win.alert(s.bar.id,c"Unpin a shortcut first. The dock holds eight pins.",c"Tide",48)
+        return
+    }
+    star(mut s.pins,path)
+    remember(s)
+    cache_pins(mut s)
+    paint_shell(mut s)
 }

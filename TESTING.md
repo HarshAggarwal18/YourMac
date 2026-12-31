@@ -1,4 +1,4 @@
-# Verification report · Tide 0.3.0
+# Verification report · Tide 0.4.0
 
 The build host was Linux x86-64. Windows compatibility checks ran in a
 dedicated Wine 10 prefix on a 1440 × 900 virtual display with disposable
@@ -9,7 +9,7 @@ files and windows. **This release has not run on native Windows.**
 | Check | Result |
 |---|---|
 | Blood 0.0.28 check and lint | Passed, zero lint findings |
-| Blood native tests on Linux | 26 passed, 0 failed, 0 refused |
+| Blood native tests on Linux | 32 passed, 0 failed, 0 refused |
 | Linux build | Passed. The Linux entry point is a platform notice. |
 | Windows cross-build | Passed. LLVM-MinGW produced an x64 PE GUI executable. |
 | Wine self-check | Exit 20 at DWM thumbnail registration. Window creation, initial drawing setup and visibility passed. Live thumbnails remain unverified. |
@@ -25,7 +25,35 @@ stars, bounded text previews, shortcut collection, calculator input and
 the 29 system-action mappings. Mapping tests check labels and target
 formats. They do not launch the system handlers.
 
-## Motion checks in 0.3
+## Desktop checks in 0.4
+
+The isolated Wine desktop used the included Headlands background and
+sample folders. The Windows binary was driven through keyboard and pointer
+input. The recording uses a 0.4 development executable in Tide Files mode,
+before the dock transparency and Explorer default changed. It shows Wine's fonts,
+Notepad and window decorations. Windows 11 will render differently.
+
+- Tested the folder shortcut menu. The initial shell namespace failed in Wine.
+  After changing the shortcut to the user profile path, clicking the first
+  dock icon opened Wine Explorer at the correct folder in the packaged build.
+- Opened Files, changed locations, opened a second tab, dragged the title
+  and switched tabs. Opened Search above Files and dismissed it without
+  losing the tabs. Opened Control Center and Applications as separate
+  popovers. Checked the compact results layout and fixed shadows that
+  could obscure client content in Wine.
+- Found Notepad by typing `ntpd`, launched Notepad and used the Move
+  Window Right command after focusing it. The window moved to the right
+  half below the bar. Focus matters. When Files owns focus, external
+  layout commands are omitted.
+- Checked the Files menu and application title fallback. Wine exposed no
+  native menu mirror for the test Notepad. Verify native menu forwarding,
+  drag-to-pin from Explorer, reserved space on maximize, taskbar coexistence,
+  registration after an Explorer restart, auto-hide and teardown on Windows.
+- The new tests exercise title parsing, launcher ranking, grid bounds,
+  drive-path validation and updated dock indexing. They cannot establish
+  native appearance or input latency.
+
+## Prior motion checks in 0.3
 
 The Blood tests cover lens order and hit areas on three edges, retargeting,
 spring position and velocity at equivalent elapsed times, stable ordering of

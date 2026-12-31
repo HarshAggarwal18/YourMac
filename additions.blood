@@ -19,8 +19,12 @@ priv const FAST: u32 = 32768
 priv const RELAXED: u32 = 65536
 priv const SCALE: u32 = 131072
 priv const SLIDE: u32 = 262144
-priv const EXTRA_MASK: u32 = 524287
-priv const EXTRA_DEFAULT: u32 = CURRENT | SHORTCUTS | STRONG | CLICK_MIN | CALENDAR | RESOURCES | PEEK | FOLLOW | APP_VIEW | SYSTEM_ICONS
+priv const NO_RESERVE: u32 = 524288
+priv const NO_MENUS: u32 = 1048576
+priv const NO_TOOLS: u32 = 2097152
+priv const TIDE_FOLDERS: u32 = 4194304
+priv const EXTRA_MASK: u32 = 8388607
+priv const EXTRA_DEFAULT: u32 = CURRENT | TRANSLUCENT | SHORTCUTS | STRONG | CLICK_MIN | CALENDAR | RESOURCES | PEEK | FOLLOW | APP_VIEW | SYSTEM_ICONS
 
 priv fn extra_enabled(s: Session, key: u32) -> bool { (s.bits & PAUSE) == 0 && (s.extras & key) != 0 }
 
@@ -46,6 +50,10 @@ priv fn add_switches(menu: u64, n: u32) needs { Win } {
         add_item(widgets,300+i,if (n & bit) != 0 { 8 } else { 0 },names[i])
         bit *= 2
     }
+    add_item(widgets,343,if (n & TIDE_FOLDERS) == 0 { 8 } else { 0 },"Open folders in Windows Explorer")
+    add_item(widgets,340,if (n & NO_RESERVE) == 0 { 8 } else { 0 },"Reserve top bar space")
+    add_item(widgets,341,if (n & NO_MENUS) == 0 { 8 } else { 0 },"Active app menus")
+    add_item(widgets,342,if (n & NO_TOOLS) == 0 { 8 } else { 0 },"Everyday dock shortcuts")
     add_item(widgets,320,if (n & SHORTCUTS) != 0 { 8 } else { 0 },"Tide shortcuts in dock")
     add_item(widgets,321,if (n & STRONG) != 0 { 8 } else { 0 },"Extra magnification")
     add_item(widgets,322,if (n & CLICK_MIN) != 0 { 8 } else { 0 },"Click active window to minimize")
@@ -75,6 +83,10 @@ priv fn switch_extra(n: u32, cmd: i32) -> u32 {
         let mask = if cmd < 333 { FAST | RELAXED } else { SCALE | SLIDE }
         return (n & (EXTRA_MASK ^ mask)) | values[(cmd-330).to_u64()]
     }
+    if cmd == 343 { return n ^ TIDE_FOLDERS }
+    if cmd == 340 { return n ^ NO_RESERVE }
+    if cmd == 341 { return n ^ NO_MENUS }
+    if cmd == 342 { return n ^ NO_TOOLS }
     if cmd == 320 { return n ^ SHORTCUTS }
     if cmd == 321 { return n ^ STRONG }
     if cmd == 322 { return n ^ CLICK_MIN }
@@ -96,10 +108,11 @@ priv fn apply_style(mut s: Session) needs { Win } {
     if extra_enabled(s,MINT) { s.style.accent = if enabled(s.bits,LIGHT) { 0x686600 } else { 0xc6ed7e } }
     if extra_enabled(s,VIOLET) { s.style.accent = if enabled(s.bits,LIGHT) { 0xaa3591 } else { 0xffaff0 } }
     let _ = Win.set(s.dock.id,-20,0x80080)
+    Win.accept_drop(s.dock.id,if enabled(s.bits,PINS) && enabled(s.bits,DOCK) { 1 } else { 0 })
     for hwnd in [s.bar.id,s.strip.id] {
         if extra_enabled(s,TRANSLUCENT) {
             let _ = Win.set(hwnd,-20,0x80080)
-            let _ = Win.opacity(hwnd,0,230,2)
+            let _ = Win.opacity(hwnd,0,216,2)
         } else { let _ = Win.set(hwnd,-20,0x80) }
     }
 }

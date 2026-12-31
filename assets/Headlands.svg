@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" width="3200" height="2000">
+<title>Headlands · Tide</title>
+<defs>
+ <linearGradient id="sky" x2=".23" y2="1"><stop stop-color="#566bf4"/><stop offset=".27" stop-color="#d29bf1"/><stop offset=".48" stop-color="#ffafaa"/><stop offset=".75" stop-color="#ffc288"/></linearGradient>
+ <radialGradient id="haze"><stop stop-color="#ffecb3"/><stop offset=".57" stop-color="#ffab79" stop-opacity=".85"/><stop offset="1" stop-color="#ffa8a1" stop-opacity="0"/></radialGradient>
+ <linearGradient id="coral" x1=".15" y1="0" x2=".56" y2=".69"><stop stop-color="#f84769"/><stop offset=".45" stop-color="#ff737e"/><stop offset=".77" stop-color="#ffa373"/><stop offset="1" stop-color="#ffded1"/></linearGradient>
+ <linearGradient id="far" x1=".48" y1="0" x2=".6" y2=".88"><stop stop-color="#fb6979"/><stop offset=".33" stop-color="#d55d98"/><stop offset=".72" stop-color="#7973dd"/><stop offset="1" stop-color="#5346b3"/></linearGradient>
+ <linearGradient id="water" x2=".02" y2="1"><stop stop-color="#ffc4bd"/><stop offset=".1" stop-color="#eeaedd"/><stop offset=".4" stop-color="#9e8cfc"/><stop offset="1" stop-color="#4188ff"/></linearGradient>
+ <linearGradient id="right" x1=".78" y1=".7" x2=".56" y2=".18"><stop stop-color="#1144be"/><stop offset=".33" stop-color="#473bc5"/><stop offset=".7" stop-color="#8356d1"/><stop offset="1" stop-color="#ec6c8f"/></linearGradient>
+ <linearGradient id="left" x1=".23" y1="0" x2=".47" y2=".91"><stop stop-color="#ab376c"/><stop offset=".19" stop-color="#832885"/><stop offset=".58" stop-color="#592cae"/><stop offset="1" stop-color="#1238ac"/></linearGradient>
+ <linearGradient id="glow" x1="0" y1=".35" x2="1" y2=".65"><stop stop-color="#320e78"/><stop offset=".62" stop-color="#5b21c6"/><stop offset="1" stop-color="#9873ff"/></linearGradient>
+ <linearGradient id="near" x1=".27" y1=".39" x2=".77" y2=".69"><stop stop-color="#261380"/><stop offset=".57" stop-color="#0a36b0"/><stop offset="1" stop-color="#0b5ff0"/></linearGradient>
+ <linearGradient id="cove" x1=".18" y1=".36" x2=".71" y2=".95"><stop stop-color="#9292fa"/><stop offset=".3" stop-color="#4f6ff1"/><stop offset="1" stop-color="#0630aa"/></linearGradient>
+ <linearGradient id="deep" x1="0" y1="1" x2=".6" y2="0"><stop stop-color="#0c123e"/><stop offset=".56" stop-color="#101766"/><stop offset="1" stop-color="#241893"/></linearGradient>
+</defs>
+<path fill="url(#sky)" d="M0 0H1600V1000H0Z"/>
+<ellipse cx="1010" cy="465" rx="940" ry="460" fill="url(#haze)"/>
+<path fill="url(#coral)" d="M0 134C150 89 289 215 380 264S641 400 716 466Q790 517 937 552L0 640Z"/>
+<path fill="url(#far)" d="M1600 262C1447 300 1427 355 1311 405S1251 457 1167 474S1069 523 947 538L1600 618Z"/>
+<path fill="url(#water)" d="M0 530H1600V1000H0Z"/>
+<path fill="url(#right)" d="M1600 344C1464 396 1470 440 1355 472S1263 530 1176 544Q1120 556 1109 565C1256 589 1504 576 1600 619Z"/>
+<path fill="url(#left)" d="M0 111C234 184 436 437 633 508C737 545 736 557 863 582Q947 597 977 622C762 671 344 606 0 747Z"/>
+<path fill="url(#glow)" d="M0 218C198 275 283 487 491 540S734 569 823 637Q859 666 963 681C767 700 247 689 0 766Z"/>
+<path fill="url(#cove)" d="M1600 456C1498 483 1447 553 1348 586S1283 646 1130 682C1037 704 1031 734 1104 748S1427 764 1600 855Z"/>
+<path fill="url(#near)" d="M0 361C141 400 235 590 386 617S600 640 709 725S935 757 1042 808C1139 856 860 877 751 1000H0Z"/>
+<path fill="url(#deep)" d="M0 510C160 555 197 735 385 757S564 811 641 861S794 921 915 1000H0Z"/>
+<path fill="url(#near)" d="M1600 622Q1495 637 1403 745C1314 848 1078 835 946 1000H1600Z"/>
+<path fill="url(#deep)" d="M1600 756C1432 802 1459 870 1248 928Q1140 953 1094 1000H1600Z"/>
+</svg>

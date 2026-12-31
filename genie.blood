@@ -50,6 +50,7 @@ priv fn destination(s: Session, mode: u32) -> Rect needs { Win } {
 
 priv fn show_hub(s: Session) needs { Win } {
     let _ = Win.position(s.hub.id,std.u64.MAX-1,0,0,0,0,0x43)
+    shadow_at(s.shade,s.hub,s.style.unit)
     let _ = Win.activate(s.hub.id)
 }
 
@@ -70,7 +71,7 @@ priv struct BitmapInfo {
 
 // GDI draws BGR with the high byte unspecified. Normalize it once per
 // transition. SRCCOPY between 32-bit DIBs carries alpha into the output.
-priv fn normalize_alpha(p: Panel, keyed: bool) -> bool needs { Win } {
+priv fn normalize_alpha(p: Panel, keyed: bool, glass: bool) -> bool needs { Win } {
     let n = p.area.width().to_u64()*p.area.height().to_u64()
     if n == 0 || n > 24000000 { return false }
     let data = Vec.filled<u32>(n,0)
@@ -80,7 +81,7 @@ priv fn normalize_alpha(p: Panel, keyed: bool) -> bool needs { Win } {
     if Win.read_pixels(p.bitmap,bytes,mut data) != bytes { return false }
     for i in 0..n {
         // COLORREF 0x010203 is stored as BGR bytes in a 32-bit DIB.
-        data[i] = if keyed && (data[i] & 0xffffff) == 0x030201 { 0 } else { data[i] | 0xff000000 }
+        data[i] = material(data[i],keyed,glass)
     }
     Win.write_pixels(p.bitmap,bytes.to_u32(),data) == bytes
 }
@@ -164,7 +165,7 @@ priv fn begin_genie(mut s: Session, opening: bool) needs { Win } {
         let margin = s.style.unit*3
         let swept = Rect { l: std.num.min(a.l,b.l)-margin,t: std.num.min(a.t,b.t)-margin,
             r: std.num.max(a.r,b.r)+margin,b: std.num.max(a.b,b.b)+margin }
-        if (Win.property(s.hub.id,c"TideSurface") == 0 && !normalize_alpha(s.hub,false)) || !prepare(mut s.ghost,swept,0) {
+        if (Win.property(s.hub.id,c"TideSurface") == 0 && !normalize_alpha(s.hub,false,false)) || !prepare(mut s.ghost,swept,0) {
             if opening { show_hub(s) } else { let _ = Win.show(s.hub.id,0)
                 clear_buffer(mut s.hub)
             }
@@ -178,11 +179,14 @@ priv fn begin_genie(mut s: Session, opening: bool) needs { Win } {
     s.animating = true
     s.anim_start = now_us()
     animate_hub(mut s)
-    if !opening { let _ = Win.show(s.hub.id,0) }
+    if !opening { let _ = Win.show(s.shade.id,0)
+        let _ = Win.show(s.hub.id,0)
+    }
 }
 
 priv fn close_hub(mut s: Session, animate: bool) needs { Win } {
     if s.hub.dc == 0 { return }
+    let _ = Win.show(s.shade.id,0)
     if animate { s.minimized_page = s.lib.mode } else { s.minimized_page = 0 }
     if animate && !s.reduced && enabled(s.bits,GENIE) { begin_genie(mut s,false) }
     else {
@@ -231,4 +235,22 @@ test "scale and slide both end on the icon with positive dimensions" {
             }
         }
     }
+}
+
+// ULW_ALPHA pixels must be premultiplied. Tint just the shelf fill and
+// leave the artwork and live application icons at their original opacity.
+priv fn material(pixel:u32,keyed:bool,glass:bool) -> u32 {
+    let rgb = pixel & 0xffffff
+    if keyed && rgb == 0x030201 { return 0 }
+    if glass && rgb == 0xe1e6ec { return 0xa59ca0a5 }
+    if glass && rgb == 0x343c47 { return 0xb421242b }
+    pixel | 0xff000000
+}
+
+test "dock material retains opaque icons and does not key out Files pixels" {
+    assert material(0x030201,true,true) == 0
+    assert material(0x030201,false,false) == 0xff030201
+    assert material(0x007aff,true,true) == 0xff007aff
+    assert material(0xe1e6ec,true,true) == 0xa59ca0a5
+    assert material(0xe1e6ec,true,false) == 0xffe1e6ec
 }

@@ -29,7 +29,7 @@ priv fn symbol_image(key: u32) -> u64 needs { Win } {
     }
     defer { let _ = Win.release_gfx(g) }
     let _ = Win.antialias(g,4)
-    if key == FILES {
+    if key >= 101 && key <= 106 { tool_art(g,key) } else if key == FILES {
         gel(g,4,19,84,72,17,0xff81e2ff,0xff248ada)
         gel(g,4,37,184,136,18,0xff52baff,0xff0062cc)
         gel(g,14,46,164,104,11,0xffffffff,0xffa6cdfc)
@@ -64,9 +64,11 @@ priv fn symbol_image(key: u32) -> u64 needs { Win } {
     image
 }
 
+priv fn symbols() -> Vec<u32> { [FILES,LAUNCH,FIND,CONTROL,NOTES_ICON,CAL_ICON,DOWNLOAD_ICON,BIN_ICON,CALC_ICON,PHOTO_ICON] }
+
 priv fn make_symbols(gfx: u64) -> Vec<u64> needs { Win } {
     let images: Vec<u64> = []
-    for name in modes() { images.push(if gfx != 0 { symbol_image(name) } else { 0 }) }
+    for name in symbols() { images.push(if gfx != 0 { symbol_image(name) } else { 0 }) }
     images
 }
 

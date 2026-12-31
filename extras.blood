@@ -69,7 +69,7 @@ priv fn stack(mut s: Session, path: str) needs { Win, std.sys.Fs } {
 
 priv fn pin_action(mut s: Session, index: u64) needs { Win, std.sys.Fs } {
     let path = s.pins[index].clone()
-    if enabled(s.bits,FILES) {
+    if !use_explorer(s.bits,s.extras) {
         let item = std.sys.Fs.stat(path) catch {
             std.sys.IoError { .. } => {
                 let _ = Win.alert(0,c"The pinned item is unavailable.",c"Tide",48)

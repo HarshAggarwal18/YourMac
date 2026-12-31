@@ -140,14 +140,18 @@ priv fn folder_icon(dc: u64, x: i32, y: i32, w: i32) needs { Win } {
     rounded(dc, box_at(x, y + w / 3, w, w * 2 / 3), 0xf5b247, w/6)
 }
 
-priv fn draw_entry(dc: u64, e: Entry, box: Rect, st: Style, selected: bool, marked: bool, icons: bool, system_icons: bool, u: i32) needs { Win } {
-    if selected { rounded(dc, box, 0xc66b27, u) }
+priv fn draw_entry(s: Session,dc: u64, e: Entry, box: Rect, st: Style, selected: bool, marked: bool, icons: bool, system_icons: bool, u: i32) needs { Win } {
+    if selected {
+        let r = if icons { box_at(box.l+2,box.t+5*u,box.width()-4,5*u/2) } else { box }
+        rounded(dc,r,0xed7107,u/2)
+    }
     let color = if selected { 0xffffff } else { st.fg }
-    let d = if icons { 4*u } else { 2*u }
+    let d = if icons { 9*u/2 } else { 3*u/2 }
     let x = if icons { box.l + (box.width() - d)/2 } else { box.l + u }
-    let y = if icons { box.t + u } else { box.t + u/2 }
+    let y = if icons { box.t + u/2 } else { box.t + 3*u/4 }
     if e.kind == Kind.Folder {
-        folder_icon(dc, x,y,d)
+        if s.gfx != 0 && s.art[0] != 0 { draw_symbol(s,dc,FILES,box_at(x,y,d,d)) }
+        else { folder_icon(dc,x,y,d) }
     } else if e.kind == Kind.File {
         rounded(dc, box_at(x+d/8,y,d*3/4,d), 0xf3eee7, d/5)
         fill(dc, box_at(x+d/4,y+d/3,d/2,d/12), 0xc0afa3)
@@ -161,7 +165,7 @@ priv fn draw_entry(dc: u64, e: Entry, box: Rect, st: Style, selected: bool, mark
         rounded(dc,tile_box,colors[idx],d/2)
         label(dc,tile_box,initials(e.name),0xffffff,1)
     }
-    let name = if marked { "*  ${e.name}" } else { e.name.clone() }
+    let name = if marked { "★  ${e.name}" } else { e.name.clone() }
     if icons {
         label(dc, box_at(box.l+3,box.t+5*u,box.width()-6,3*u), name,color,1)
     } else {
@@ -178,71 +182,8 @@ priv fn paint_hub(s: Session) needs { Win, std.sys.Fs } {
     let u = a.u
     let old = Win.select(dc, st.font)
     fill(dc,box_at(0,0,a.w,a.h),st.bg)
-    fill(dc,box_at(0,0,a.x-u,a.h),st.card)
-    for i in 0i32..3 {
-        let lights: Vec<u32> = [0x575dff,0x30bdff,0x49c527]
-        rounded(dc,box_at(2*u+2*i*u,3*u/2,u,u),lights[i.to_u64()],u)
-    }
-    label(dc,box_at(9*u,0,6*u,4*u),"Tide",st.fg,2)
-    let titles = pages()
-    let keys = modes()
-    let title = ""
-    for i in 0..keys.len() {
-        let area = box_at(u,(5+i.to_i32()*3)*u,14*u,3*u)
-        if b.mode == keys[i] {
-            rounded(dc,area,st.bg,u)
-            title = titles[i].clone()
-        }
-        if enabled(s.bits,keys[i]) {
-            label(dc,box_at(4*u,area.t,11*u,area.height()),titles[i],if b.mode == keys[i] { st.accent } else { st.fg },0)
-        }
-    }
-    if enabled(s.bits, FILES) {
-        label(dc,box_at(2*u,17*u,12*u,3*u),"Locations",st.accent,0)
-        let places = locations()
-        for i in 0..places.len() {
-            let y = (20+i.to_i32()*3)*u
-            let active = if i == 0 { here(b) == b.home } else { here(b) == std.path.join_in(.Windows,b.home,places[i]) }
-            if b.mode == FILES && active {
-                rounded(dc,box_at(u,y,14*u,3*u),if enabled(s.bits,LIGHT) { 0xf5daba } else { 0x785334 },u)
-            }
-            folder_icon(dc,2*u,y+3*u/4,3*u/2)
-            label(dc,box_at(4*u,y,11*u,3*u),places[i],st.fg,0)
-        }
-    }
-    if b.mode == FILES {
-        let controls = ["‹","›","↑"]
-        for i in 0i32..3 { label(dc,box_at(a.x+i*3*u,0,3*u,4*u),controls[i.to_u64()],st.fg,1) }
-        label(dc,box_at(a.x+10*u,0,a.w-a.x-26*u,4*u),here(b),st.fg,0)
-    } else { label(dc,box_at(a.x+u,0,a.w-a.x-17*u,4*u),title,st.fg,0) }
-    label(dc,box_at(a.w-15*u,0,7*u,4*u),"View",st.accent,1)
-    label(dc,box_at(a.w-8*u,0,7*u,4*u),"More",st.accent,1)
-    let search = box_at(a.x,4*u,a.w-a.x-u,3*u)
-    rounded(dc,search,st.card,u)
-    let prompt = if b.editing == 1 { "New folder   ${b.input}|" }
-        else if b.editing == 2 { "Rename   ${b.input}|" }
-        else if b.query != "" { "Search    ${b.query}|" }
-        else if b.mode == FIND { "Search apps, windows, this folder or calculate  7 * 8" }
-        else { "Type to filter" }
-    let g: u64 = 0
-    if s.gfx != 0 && Win.graphics(dc,mut g) == 0 {
-        let _ = Win.interpolation(g,3)
-        for i in 0..keys.len() {
-            if enabled(s.bits,keys[i]) && s.art[i] != 0 {
-                let _ = Win.draw_image(g,s.art[i],7*u/4,(5+3*i.to_i32())*u+5*u/8,7*u/4,7*u/4)
-            }
-        }
-        let _ = Win.antialias(g,4)
-        let pen: u64 = 0
-        let tint: u32 = if enabled(s.bits,LIGHT) { 0xff687482 } else { 0xffb4bfcc }
-        if Win.pen(tint,2.0,2,mut pen) == 0 {
-            let _ = Win.ring(g,pen,search.l+u,search.t+u,u*5/6,u*5/6)
-            let _ = Win.line(g,pen,search.l+7*u/4,search.t+7*u/4,search.l+9*u/4,search.t+9*u/4)
-            let _ = Win.pen_free(pen)
-        }
-        let _ = Win.release_gfx(g)
-    }
-    label(dc,box_at(search.l+3*u,search.t,search.width()-4*u,search.height()),prompt,st.fg,0)
+    sidebar(s,a)
+    file_header(s,a)
     if !b.preview && b.mode == FILES && b.view == 3 && pick(b).is_some() { draw_gallery(s,a) }
     else if b.preview && pick(b).is_some() {
         quick_look(s,b.items[b.filtered[b.at]],box_at(a.x,8*u,a.w-a.x-u,a.h-12*u))
@@ -257,9 +198,9 @@ priv fn paint_hub(s: Session) needs { Win, std.sys.Fs } {
         for i in 0..count {
             let e = b.items[b.filtered[start+i]]
             if !b.icons && i%2 == 1 {
-                rounded(dc,body.cell(i),if enabled(s.bits,LIGHT) { 0xf3f2f2 } else { 0x37302b },u)
+                rounded(dc,body.cell(i),if enabled(s.bits,LIGHT) { 0xf8f7f7 } else { 0x37302b },u)
             }
-            draw_entry(dc,e,body.cell(i),st,b.at == start+i,b.stars.contains(e.path) || s.pins.contains(e.path),b.icons,extra_enabled(s,SYSTEM_ICONS),u)
+            draw_entry(s,dc,e,body.cell(i),st,b.at == start+i,b.stars.contains(e.path) || s.pins.contains(e.path),b.icons,extra_enabled(s,SYSTEM_ICONS),u)
             if b.mode == FILES { tag_dots(dc,b,e,body.cell(i),u) }
         }
         if count == 0 {
@@ -272,11 +213,13 @@ priv fn paint_hub(s: Session) needs { Win, std.sys.Fs } {
         else if b.preview { "Space   Close preview      ←  →   Browse      Enter   Open" }
         else if b.editing != 0 { "Enter   Save      Esc   Cancel" }
         else if b.tag != 0 { "Tag: ${tags()[b.tag-1]}    ·    $index of ${b.filtered.len()}      More to change tag filter" }
-        else if b.mode == FILES { "Tab ${b.tab+1}/${b.tabs.len()}    ·    $index of ${b.filtered.len()}    ·    Space  Preview     Enter  Open     Ctrl+T  New tab" }
-        else { "$index of ${b.filtered.len()}    ·    Enter  Open     Esc  Close" }
-    label(dc,box_at(a.x,a.h-4*u,a.w-a.x-u,4*u),footer,st.accent,0)
+        else { "${b.filtered.len()} items" }
+    let color: u32 = if enabled(s.bits,LIGHT) { 0x756e69 } else { 0xd5ccc9 }
+    let simple = b.note == "" && !b.preview && b.editing == 0 && b.tag == 0
+    if simple { label(dc,box_at(a.x+u,a.h-7*u/2,a.w-a.x-14*u,7*u/2),here(b).replace("\\","   ›   "),color,0) }
+    label(dc,box_at(a.x,a.h-7*u/2,a.w-a.x-2*u,7*u/2),footer,color,2)
     let _ = Win.select(dc,old)
-    if Win.property(s.hub.id,c"TideSurface") == 0 || !normalize_alpha(s.hub,false) || !upload_layer(s.hub,255,false) {
+    if Win.property(s.hub.id,c"TideSurface") == 0 || !normalize_alpha(s.hub,false,false) || !upload_layer(s.hub,255,false) {
         let _ = Win.set(s.hub.id,-20,0x80)
         let _ = Win.mark(s.hub.id,c"TideSurface",0)
         let _ = Win.set(s.hub.id,0,dc)

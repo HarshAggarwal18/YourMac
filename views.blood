@@ -154,7 +154,7 @@ priv fn draw_gallery(s: Session, a: Layout) needs { Win, std.sys.Fs } {
     let w = (a.w-a.x-u)/5
     for j in first..std.num.min(first+5,s.lib.filtered.len()) {
         let box = box_at(a.x+(j-first).to_i32()*w,a.h-12*u,w,8*u)
-        draw_entry(s.hub.dc,s.lib.items[s.lib.filtered[j]],box,s.style,j == s.lib.at,false,true,false,u)
+        draw_entry(s,s.hub.dc,s.lib.items[s.lib.filtered[j]],box,s.style,j == s.lib.at,false,true,false,u)
     }
 }
 

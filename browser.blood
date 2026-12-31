@@ -1,0 +1,224 @@
+namespace tide
+
+priv fn sidebar(s: Session, a: Layout) needs { Win } {
+    let u = a.u
+    let dc = s.hub.dc
+    let b = s.lib
+    let light = enabled(s.bits,LIGHT)
+    let muted: u32 = if light { 0x847d77 } else { 0xbdb8b4 }
+    let selected: u32 = if light { 0xddd8d5 } else { 0x5d534f }
+    let side = a.x-u
+    fill(dc,box_at(0,0,side,a.h),s.style.card)
+    fill(dc,box_at(side-1,0,1,a.h),if light { 0xe4e0dd } else { 0x211b18 })
+    for i in 0i32..3 {
+        let lights: Vec<u32> = [0x575dff,0x30bdff,0x49c527]
+        rounded(dc,box_at(2*u+2*i*u,2*u,u,u),lights[i.to_u64()],u)
+    }
+    let old = Win.select(dc,s.bold)
+    label(dc,box_at(2*u,5*u,12*u,2*u),"Favorites",muted,0)
+    label(dc,box_at(2*u,29*u,12*u,2*u),"Locations",muted,0)
+    if a.h >= 47*u { label(dc,box_at(2*u,38*u,12*u,2*u),"Tags",muted,0) }
+    let _ = Win.select(dc,old)
+    let places = locations()
+    let home = here(b)
+    for i in 0..places.len() {
+        let y = (7+3*i.to_i32())*u
+        let active = if i == 0 { home == b.home } else { home == std.path.join_in(.Windows,b.home,places[i]) }
+        if active { rounded(dc,box_at(u,y,side-2*u,3*u),selected,u) }
+        label(dc,box_at(4*u,y,side-5*u,3*u),places[i],s.style.fg,0)
+    }
+    label(dc,box_at(4*u,31*u,side-5*u,3*u),"This PC",s.style.fg,0)
+    label(dc,box_at(4*u,34*u,side-5*u,3*u),"Drives",s.style.fg,0)
+    if a.h >= 47*u {
+        let colors: Vec<u32> = [0x5054ff,0x328bff,0x31d1f3,0x50c34c,0xfc8721,0xdd72ad,0xa39e99]
+        for i in 0i32..7 {
+            let x = (i%4)*3*u+2*u
+            let y = 41*u+(i/4)*3*u
+            if b.tag == i.to_u64()+1 { rounded(dc,box_at(x-u/2,y-u/2,2*u,2*u),selected,2*u) }
+            rounded(dc,box_at(x,y,u,u),colors[i.to_u64()],u)
+        }
+    }
+    let g: u64 = 0
+    if s.gfx == 0 || Win.graphics(dc,mut g) != 0 { return }
+    defer { let _ = Win.release_gfx(g) }
+    let _ = Win.antialias(g,4)
+    let pen: u64 = 0
+    let color: u32 = if light { 0xff007aff } else { 0xff61b4ff }
+    if Win.pen(color,1.6,2,mut pen) != 0 { return }
+    defer { let _ = Win.pen_free(pen) }
+    let x = 2*u
+    let d = u/2
+    for i in 0i32..9 {
+        let y = (if i < 7 { 8+3*i } else { 11+3*i })*u
+        if i == 0 {
+            let _ = Win.line(g,pen,x-d/3,y+d,x+d,y-d/3)
+            let _ = Win.line(g,pen,x+d,y-d/3,x+u+d/3,y+d)
+            let _ = Win.rectangle(g,pen,x,y+d,u,d)
+        } else if i == 1 || i == 7 {
+            let _ = Win.rectangle(g,pen,x-1,y,u+2,u*2/3)
+            let _ = Win.line(g,pen,x+2,y+u,x+u-2,y+u)
+        } else if i == 2 {
+            let _ = Win.rectangle(g,pen,x+1,y-1,u-2,u+2)
+            for j in 1i32..3 { let _ = Win.line(g,pen,x+3,y+j*u/3,x+u-3,y+j*u/3) }
+        } else if i == 3 {
+            let _ = Win.ring(g,pen,x-1,y-1,u+2,u+2)
+            let _ = Win.line(g,pen,x+d,y+1,x+d,y+u-2)
+            for j in [3i32,u-3] { let _ = Win.line(g,pen,x+j,y+d,x+d,y+u-2) }
+        } else if i == 4 {
+            let _ = Win.rectangle(g,pen,x,y,u,u)
+            let _ = Win.line(g,pen,x,y+u,x+d,y+d)
+            let _ = Win.line(g,pen,x+d,y+d,x+u,y+u)
+        } else if i == 5 {
+            let _ = Win.line(g,pen,x+u,y,x+u,y+u-2)
+            let _ = Win.line(g,pen,x+2,y+2,x+u,y)
+            let _ = Win.line(g,pen,x+2,y+2,x+2,y+u)
+            let _ = Win.ring(g,pen,x-1,y+u-2,3,3)
+            let _ = Win.ring(g,pen,x+u-3,y+u-4,3,3)
+        } else {
+            let _ = Win.rectangle(g,pen,x,y+1,u,u-2)
+            let _ = Win.line(g,pen,x,y+d,x+u,y+d)
+        }
+    }
+}
+
+priv fn view_buttons(s: Session,a: Layout) needs { Win } {
+    let u = a.u
+    let dc = s.hub.dc
+    let x = a.w-34*u
+    let fg = s.style.fg
+    let key = if s.lib.icons { 1 } else { s.lib.view.to_i32() }
+    rounded(dc,box_at(x+key*3*u,u,3*u,3*u),if enabled(s.bits,LIGHT) { 0xeae8e6 } else { 0x534a44 },u)
+    for j in 0i32..3 { fill(dc,box_at(x+u,2*u+j*u/2,u+2,2),fg) }
+    for j in 0i32..4 { rounded(dc,box_at(x+4*u+(j%2)*u*2/3,2*u+(j/2)*u*2/3,u/2,u/2),fg,2) }
+    for j in 0i32..3 { rounded(dc,box_at(x+7*u+j*u/2,2*u,u/3,u),fg,2) }
+    rounded(dc,box_at(x+10*u,2*u,u+2,u*2/3),fg,3)
+    for j in 0i32..3 {
+        fill(dc,box_at(x+10*u+j*u/2,3*u,u/3,2),fg)
+        rounded(dc,box_at(x+13*u+j*u/2,5*u/2-1,3,3),fg,3)
+    }
+}
+
+priv fn file_header(s: Session,a: Layout) needs { Win } {
+    let dc = s.hub.dc
+    let b = s.lib
+    let u = a.u
+    let fg = s.style.fg
+    let light = enabled(s.bits,LIGHT)
+    let muted: u32 = if light { 0x756d68 } else { 0xc7bdb7 }
+    let path = here(b)
+    let title = std.path.file_name_in(.Windows,path) ?? path
+    let line: u32 = if light { 0xece9e7 } else { 0x483c35 }
+    let old = Win.select(dc,s.headline)
+    for j in 0i32..2 {
+        label(dc,box_at(a.x+j*3*u,0,3*u,5*u),if j == 0 { "‹" } else { "›" },fg,1)
+    }
+    let _ = Win.select(dc,s.bold)
+    label(dc,box_at(a.x+7*u,0,a.w-a.x-42*u,5*u),title,fg,0)
+    let _ = Win.select(dc,old)
+    view_buttons(s,a)
+    let search = box_at(a.w-18*u,u,17*u,3*u)
+    rounded(dc,search,s.style.card,u)
+    let text = if b.editing == 1 { "New folder   ${b.input}|" } else if b.editing == 2 { "Rename   ${b.input}|" }
+        else if b.query != "" { "${b.query}|" } else { "Search" }
+    label(dc,box_at(search.l+u,search.t,15*u,3*u),text,if text == "Search" { muted } else { fg },0)
+    fill(dc,box_at(a.x-u,5*u,a.w-a.x+u,1),line)
+    if b.tabs.len() > 1 {
+        let width = (a.w-a.x-u)/b.tabs.len().to_i32()
+        for i in 0..b.tabs.len() {
+            let rect = box_at(a.x+i.to_i32()*width,5*u+2,width-2,3*u-4)
+            if i != b.tab { rounded(dc,rect,s.style.card,u/2) }
+            label(dc,rect,std.path.file_name_in(.Windows,b.tabs[i]) ?? "Drive",fg,1)
+        }
+    } else if b.icons || b.view != 0 {
+        label(dc,box_at(a.x+u,5*u,a.w-a.x-2*u,3*u),path.replace("\\","   ›   "),muted,0)
+    } else {
+        label(dc,box_at(a.x+u,5*u,12*u,3*u),if b.reverse { "Name   ↓" } else { "Name   ↑" },muted,0)
+        label(dc,box_at(a.w-13*u,5*u,11*u,3*u),"Kind",muted,2)
+    }
+    fill(dc,box_at(a.x,8*u-1,a.w-a.x-u,1),line)
+    fill(dc,box_at(a.x-u,a.h-7*u/2,a.w-a.x+u,1),line)
+}
+
+priv fn folder_size(s: Session) -> Rect {
+    let r = usable(s)
+    let u = s.style.unit
+    let w = std.num.min(80*u,r.width()-2*u)
+    let h = std.num.min(49*u,r.height()-4*u)
+    box_at(r.l+(r.width()-w)/2,r.t+(r.height()-h)*2/5,w,h)
+}
+
+priv fn file_drag(mut s: Session,m: Message) needs { Win } {
+    if m.code == 0x201 {
+        s.drag = Size { w:m.x-s.hub.area.l,h:m.y-s.hub.area.t }
+        let _ = Win.capture(s.hub.id)
+        s.dragging = Win.captured() == s.hub.id
+        return
+    }
+    if m.code == 0x202 || Win.captured() != s.hub.id || (m.wp & 1) == 0 {
+        s.dragging = false
+        if Win.captured() == s.hub.id { let _ = Win.uncapture() }
+        return
+    }
+    let desk = usable(s)
+    let a = s.hub.area
+    let x = std.num.clamp(m.x-s.drag.w,desk.l,desk.r-a.width())
+    let y = std.num.clamp(m.y-s.drag.h,desk.t,desk.b-a.height())
+    if Win.position(s.hub.id,0,x,y,0,0,0x15) != 0 {
+        s.hub.area = box_at(x,y,a.width(),a.height())
+        s.last_area = s.hub.area
+        shadow_at(s.shade,s.hub,s.style.unit)
+    }
+}
+
+priv fn file_navigation(mut s: Session,m: Message,a: Layout,x:i32,y:i32) needs { Win,std.sys.Fs } {
+    let u = a.u
+    if y < 5*u && x < 8*u {
+        if x < 7*u/2 { close_hub(mut s,false) }
+        else if x < 11*u/2 { close_hub(mut s,true) }
+        else {
+            let full = usable(s).width() != a.w
+            if !expand_hub(mut s,full) { close_hub(mut s,false) }
+        }
+        return
+    }
+    if s.lib.editing != 0 { return }
+    if x < a.x-u && y >= 5*u {
+        if y >= 7*u && y < 28*u {
+            let idx = ((y-7*u)/(3*u)).to_u64()
+            let path = if idx == 0 { s.lib.home.clone() } else { std.path.join_in(.Windows,s.lib.home,locations()[idx]) }
+            visit(mut s,path)
+        } else if y >= 31*u && y < 34*u { launch("shell:MyComputerFolder") }
+        else if y >= 34*u && y < 37*u { drive_menu(mut s) }
+        else if a.h >= 47*u && y >= 40*u && y < 46*u && x >= u && x < 13*u {
+            let k = ((y-40*u)/(3*u)*4+(x-u)/(3*u)+1).to_u64()
+            if k <= 7 { s.lib.tag = if s.lib.tag == k { 0 } else { k }
+                apply_filter(mut s.lib)
+            }
+        }
+    } else if y < 5*u {
+        if x >= a.w-18*u { s.lib.query = ""
+            apply_filter(mut s.lib)
+        } else if x >= a.w-22*u { more(mut s) }
+        else if x >= a.w-34*u {
+            let k = ((x-(a.w-34*u))/(3*u)).to_u64()
+            if k != 3 || enabled(s.bits,LOOK) {
+                s.lib.icons = k == 1
+                s.lib.view = if k >= 2 { k } else { 0 }
+                s.lib.preview = false
+            }
+        } else if x >= a.x && x < a.x+6*u { command(mut s,10+((x-a.x)/(3*u)).to_u64()) }
+        else if m.code == 0x201 { file_drag(mut s,m) }
+    } else if x >= a.x && x < a.w-u && y < 8*u {
+        if s.lib.tabs.len() > 1 {
+            let k = ((x-a.x)/((a.w-a.x-u)/s.lib.tabs.len().to_i32())).to_u64()
+            if k < s.lib.tabs.len() && k != s.lib.tab {
+                s.lib.tab = k
+                s.lib.previous.clear()
+                s.lib.forward.clear()
+                reset_filter(mut s.lib)
+                read_folder(mut s.lib)
+            }
+        } else if !s.lib.icons && s.lib.view == 0 { command(mut s,if x > a.w-13*u { 18 } else { 17 }) }
+        else { command(mut s,12) }
+    }
+}

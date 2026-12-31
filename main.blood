@@ -34,7 +34,7 @@ pub const PAUSE: u32 = 1073741824
 pub const ALL: u32 = PAUSE - 1
 pub const CLASSIC: u32 = (STAGE - 1) | COMPACT | CLEAR
 pub const EXTRAS: u32 = FILES | FIND | LAUNCH | LOOK | IMAGES | TILES | GROUPS | CONTROL | POWER | DATE | BLEND | GENIE | PINS
-pub const DEFAULTS: u32 = CLASSIC | EXTRAS
+pub const DEFAULTS: u32 = CLASSIC | EXTRAS | LIGHT
 
 pub fn options() -> Vec<str> {
     ["Dock", "Magnify on hover", "Running indicators", "Menu bar", "Clock",

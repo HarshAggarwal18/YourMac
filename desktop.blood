@@ -127,13 +127,14 @@ priv fn layout_action(mut s: Session, hwnd: u64, id: u64) needs { Win } {
     if id == 14 {
         let apps = list_apps()
         if apps.len() == 0 { return }
-        let cells = grid(s.work.width(), s.work.height(), apps.len().to_i32(), 3)
+        let desk = usable(s)
+        let cells = grid(desk.width(), desk.height(), apps.len().to_i32(), 3)
         s.undo.clear()
         for i in 0..apps.len() {
             if snapshot(apps[i].hwnd) is .Some(saved) {
                 s.undo.push(saved)
                 let a = cells[i]
-                position_window(saved.hwnd, box_at(a.l + s.work.l, a.t + s.work.t, a.width(), a.height()))
+                position_window(saved.hwnd, box_at(a.l + desk.l, a.t + desk.t, a.width(), a.height()))
             }
         }
         return
@@ -143,7 +144,7 @@ priv fn layout_action(mut s: Session, hwnd: u64, id: u64) needs { Win } {
     if id == 11 { let _ = Win.restore(hwnd, 3) }
     else if id == 12 { let _ = Win.restore(hwnd, 6) }
     else if id == 13 { let _ = Win.restore(hwnd, 9) }
-    else { position_window(hwnd, tile(s.work, id)) }
+    else { position_window(hwnd, tile(usable(s), id)) }
 }
 
 priv fn popup(menu: u64, owner: u64) -> i32 needs { Win } {

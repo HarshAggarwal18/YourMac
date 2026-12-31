@@ -1,0 +1,400 @@
+namespace tide
+
+// Ordered matches are allowed in the launcher. Ordinary Files filtering
+// remains literal, including names with punctuation and spaces.
+priv fn rank(name: str, q: str) -> u64 {
+    if q == "" { return 1 }
+    if name == q { return 0 }
+    if name.starts_with(q) { return 10+std.num.min(name.len(),99) }
+    if name.contains(q) { return 150+std.num.min(name.len(),99) }
+    let index: u64 = 0
+    let gaps: u64 = 0
+    for i in 0..name.len() {
+        if name.byte(i) == q.byte(index) {
+            index += 1
+            if index == q.len() { return 300+gaps }
+        } else {
+            gaps += 1
+            if name.byte(i) >= 128 { return 100000 }
+        }
+    }
+    100000
+}
+
+priv fn match_commands(mut b: Library) {
+    let q = std.text.ascii_lower_str(b.query.trim())
+    b.filtered.clear()
+    b.at = 0
+    if b.items.len() == 0 { return }
+    b.items[0].name = calc(q)
+    let scores: Vec<u64> = [0]
+    if b.items[0].name != "" { b.filtered.push(0) }
+    for i in 1..b.items.len() {
+        let score = rank(std.text.ascii_lower_str(b.items[i].name),q)
+        scores.push(score*100000+i)
+        if score < 100000 { b.filtered.push(i) }
+    }
+    b.filtered.sort_by_key { i => scores[i] }
+}
+
+priv fn command_title(item: Entry) -> str {
+    if item.kind == Kind.Window { return "Switch to Window" }
+    if item.kind == Kind.Action { return if item.id == 0 { "System Settings" } else { "Command" } }
+    if item.kind == Kind.Result { return "Calculator" }
+    kind_name(item)
+}
+
+priv fn load_commands(mut s: Session, force: bool) needs { Win,std.sys.Fs } {
+    if s.search.mode != FIND { load_page(mut s.search,s.bits)
+        return
+    }
+    let list: Vec<Entry> = [Entry { kind: .Result,name:"" }]
+    if enabled(s.bits,FILES) { list.push(Entry { kind:.Action,id:3,name:"Open Files" }) }
+    if enabled(s.bits,OVERVIEW) { list.push(Entry { kind:.Action,id:2,name:"Window Overview" }) }
+    if enabled(s.bits,LAUNCH) { list.push(Entry { kind:.Action,id:4,name:"Applications" }) }
+    if enabled(s.bits,CONTROL) { list.push(Entry { kind:.Action,id:6,name:"Control Center" }) }
+    if enabled(s.bits,TILES) && s.return_to != s.hub.id && s.return_to != 0 {
+        let names = ["Move Window Left","Move Window Right","Center Window","Maximize Window","Minimize Window","Undo Window Layout"]
+        let ids: Vec<u64> = [1,2,7,11,12,15]
+        for i in 0..names.len() { list.push(Entry { kind:.Action,id:100+ids[i],name:names[i].clone() }) }
+    }
+    for a in list_apps() {
+        list.push(Entry { name:a.title.clone(), kind:.Window,id:a.hwnd })
+    }
+    if enabled(s.bits,LAUNCH) {
+        let now = Win.ticks()
+        if force || s.cached == 0 || now-s.cached > 60000 {
+            s.catalog.clear()
+            collect_apps(mut s.catalog,s.lib.roots)
+            builtin_apps(mut s.catalog)
+            s.catalog.sort_by_key { e => std.text.ascii_lower_str(e.name) }
+            s.cached = now
+        }
+        for e in s.catalog { list.push(Entry { name:e.name.clone(),kind:.Shortcut,path:e.path.clone() }) }
+    }
+    if enabled(s.bits,CONTROL) { for e in controls() { list.push(Entry { name:e.name.clone(),kind:.Action,path:e.path.clone() }) } }
+    s.search.items = move list
+    if enabled(s.bits,FILES) {
+        for i in 1..locations().len() {
+            let name = locations()[i]
+            let path = std.path.join_in(.Windows,s.lib.home,name)
+            if here(s.lib) != s.lib.home { s.search.items.push(Entry { name:name.clone(),kind:.Folder,path:move path }) }
+        }
+        folder_items(mut s.search,here(s.lib))
+    }
+    launcher_filter(mut s.search)
+}
+
+priv fn row_count(a: Rect, u: i32) -> u64 {
+    std.num.max(1,(a.height()-12*u)/(4*u)).to_u64()
+}
+
+priv fn hide_runner(mut s: Session, restore: bool) needs { Win } {
+    if s.runner.dc == 0 { return }
+    let _ = Win.show(s.popshade.id,0)
+    let _ = Win.show(s.runner.id,0)
+    clear_buffer(mut s.runner)
+    s.search.items.clear()
+    s.search.filtered.clear()
+    reset_filter(mut s.search)
+    if restore && s.return_to != 0 && Win.visible(s.return_to) != 0 { let _ = Win.activate(s.return_to) }
+}
+
+priv fn draw_symbol(s: Session, dc: u64, mode: u32, a: Rect) needs { Win } {
+    let keys = symbols()
+    let g: u64 = 0
+    if s.gfx == 0 || Win.graphics(dc,mut g) != 0 { return }
+    let _ = Win.interpolation(g,3)
+    for i in 0..keys.len() {
+        if keys[i] == mode && s.art[i] != 0 { let _ = Win.draw_image(g,s.art[i],a.l,a.t,a.width(),a.height()) }
+    }
+    let _ = Win.release_gfx(g)
+}
+
+priv fn draw_runner(s: Session) needs { Win } {
+    let a = s.runner.area
+    let w = a.width()
+    let h = a.height()
+    let u = s.style.unit
+    let dc = s.runner.dc
+    let light = enabled(s.bits,LIGHT)
+    let fg = s.style.fg
+    let dim: u32 = if light { 0x746d69 } else { 0xb5afae }
+    let bg = if light { 0xfbfafa } else { 0x272422 }
+    let line = if light { 0xe1e0df } else { 0x423e3b }
+    let b = s.search
+    fill(dc,box_at(0,0,w,h),bg)
+    let old = Win.select(dc,s.headline)
+    let title = if b.mode == CONTROL { "Control Center" } else if b.mode == LAUNCH { "Applications" } else { "Search apps, windows, files and commands" }
+    let prompt = if b.query == "" { title.clone() } else { b.query.clone() }
+    label(dc,box_at(2*u,0,w-10*u,6*u),prompt,if b.query == "" { dim } else { fg },0)
+    let _ = Win.select(dc,s.style.font)
+    label(dc,box_at(w-6*u,0,4*u,6*u),"Esc",dim,2)
+    fill(dc,box_at(0,6*u,w,1),line)
+    let count = b.filtered.len()
+    if b.mode != FIND { grid_tiles(s,dim) }
+    else {
+        let n = row_count(a,u)
+        let first = b.at/n*n
+        let count = std.num.min(n,b.filtered.len()-first)
+        label(dc,box_at(2*u,6*u,w-4*u,2*u),if b.query == "" { "Suggestions" } else { "Results" },dim,0)
+        for i in 0..count {
+            let e = b.items[b.filtered[first+i]]
+            let y = 8*u+4*u*i.to_i32()
+            if b.at == first+i { rounded(dc,box_at(u,y,w-2*u,4*u),if light { 0xf2e6dc } else { 0x433f3e },u) }
+            let slot = box_at(2*u,y+u,2*u,2*u)
+            if e.kind == Kind.Window { icon(dc,App { hwnd:e.id,title:e.name.clone() },slot,2*u) }
+            else {
+                let mode = if e.kind == Kind.File || e.kind == Kind.Folder || e.id == 3 { FILES }
+                    else if e.kind == Kind.Shortcut || e.id == 4 { entry_icon(e.name) }
+                    else if e.kind == Kind.Result { FIND } else { CONTROL }
+                draw_symbol(s,dc,mode,slot)
+            }
+            label(dc,box_at(5*u,y,w-20*u,4*u),e.name,fg,0)
+            label(dc,box_at(w-15*u,y,13*u,4*u),command_title(e),dim,2)
+        }
+        if count == 0 { label(dc,box_at(0,8*u,w,h-12*u),"No results",dim,1) }
+    }
+    fill(dc,box_at(0,h-4*u,w,1),line)
+    let note = if b.mode == FIND { "Search" } else { "Type to filter" }
+    label(dc,box_at(2*u,h-4*u,w-23*u,4*u),note,dim,0)
+    if count > 0 {
+        let hint = if b.mode == CONTROL { "Open in Settings   Enter" } else if b.items[b.filtered[b.at]].kind == Kind.Result { "Use result   Enter" } else { "Open   Enter        Actions   Ctrl K" }
+        label(dc,box_at(w-24*u,h-4*u,22*u,4*u),hint,fg,2)
+    }
+    let _ = Win.select(dc,old)
+    present(s.runner)
+    let _ = Win.flush(s.runner.id)
+    shadow_at(s.popshade,s.runner,s.style.unit)
+}
+
+priv fn toggle_runner(mut s: Session, mode: u32) needs { Win,std.sys.Fs } {
+    if s.runner.dc != 0 {
+        let same = s.search.mode == mode
+        hide_runner(mut s,true)
+        if same { return }
+    }
+    if !enabled(s.bits,mode) { return }
+    s.search.mode = mode
+    close_view(mut s)
+    s.return_to = Win.foreground()
+    let work = usable(s)
+    let u = s.style.unit
+    let w = std.num.min(if mode == CONTROL { 36*u } else { 58*u },work.width()-2*u)
+    let h = std.num.min(if mode == CONTROL { 42*u } else if mode == LAUNCH { 44*u } else { 40*u },work.height()-2*u)
+    if w < 32*u || h < 16*u { return }
+    let x = if mode == CONTROL { work.r-w-u } else { work.l+(work.width()-w)/2 }
+    let y = if mode == CONTROL { std.num.min(work.b-h,work.t+u*4) } else { work.t+(work.height()-h)*2/5 }
+    if !prepare(mut s.runner,box_at(x,y,w,h),2*u) { return }
+    load_commands(mut s,false)
+    fit_runner(mut s)
+    draw_runner(s)
+    let _ = Win.activate(s.runner.id)
+}
+
+priv fn run_command(mut s: Session, actions: bool) needs { Win,std.sys.Fs } {
+    let .Some(i) = pick(s.search) else { return }
+    let kind = s.search.items[i].kind
+    let id = s.search.items[i].id
+    let path = s.search.items[i].path.clone()
+    let target = s.return_to
+    let choice = 1
+    if actions {
+        let menu = Win.menu()
+        add_item(menu,1,0,if kind == Kind.Result { "Use result" } else { "Open" })
+        if kind == Kind.Shortcut || kind == Kind.File || kind == Kind.Folder {
+            add_item(menu,2,0,"Show in Explorer")
+            if enabled(s.bits,PINS) { add_item(menu,3,if s.pins.contains(path) { 8 } else { 0 },"Pin to dock") }
+        }
+        if kind == Kind.Window && enabled(s.bits,TILES|GROUPS) { add_item(menu,4,0,"Window layouts…") }
+        choice = popup(menu,s.runner.id)
+        if choice == 0 { return }
+    }
+    if kind == Kind.Result {
+        s.search.query = s.search.items[i].name.replace("= ","")
+        launcher_filter(mut s.search)
+        return
+    }
+    hide_runner(mut s,true)
+    if choice == 2 { reveal_in_explorer(path) }
+    else if choice == 3 { pin_toggle(mut s,path) }
+    else if choice == 4 { window_menu(mut s,id) }
+    else if kind == Kind.Window { activate_window(id) }
+    else if kind == Kind.Folder { open_location(mut s,path) }
+    else if kind == Kind.Action && id >= 100 { layout_action(mut s,target,id-100) }
+    else if kind == Kind.Action && id == 3 && Win.visible(s.hub.id) != 0 { show_hub(s) }
+    else if kind == Kind.Action && id != 0 { shortcut(mut s,id) }
+    else { launch(path) }
+}
+
+priv fn runner_input(mut s: Session, m: Message) needs { Win,std.sys.Fs } {
+    let k = m.wp
+    let a = s.runner.area
+    let u = s.style.unit
+    let n = capacity(s.search.mode,a,u)
+    if m.code == 0x8001 || (m.code == 0x100 && k == 27) { hide_runner(mut s,true)
+        return
+    }
+    if m.code == 0x8072 {
+        if Win.foreground() != s.runner.id { hide_runner(mut s,false) }
+        return
+    }
+    if m.code == 0x201 || m.code == 0x205 {
+        let y = m.y-a.t
+        if y < 6*u && m.x > a.r-6*u { hide_runner(mut s,true)
+            return
+        }
+        if y >= a.height()-4*u { run_command(mut s,m.x > a.r-13*u) }
+        else if s.search.mode != FIND {
+            for i in 0..n {
+                let k = s.search.at/n*n+i
+                if k < s.search.filtered.len() && tile_box(s.search.mode,a,u,i).hit(m.x-a.l,y) {
+                    s.search.at = k
+                    run_command(mut s,m.code == 0x205)
+                    break
+                }
+            }
+        } else if y >= 8*u {
+            let row = ((y-8*u)/(4*u)).to_u64()
+            let index = s.search.at/n*n+row
+            if row < n && index < s.search.filtered.len() {
+                s.search.at = index
+                run_command(mut s,m.code == 0x205)
+            }
+        }
+    } else if m.code == 0x100 || m.code == 0x20a {
+        if k == 13 || (k == 75 && Win.key(17) < 0) { run_command(mut s,k == 75) }
+        else if k == 8 || (Win.key(17) < 0 && k == 65) {
+            s.search.query = if k == 8 && Win.key(17) >= 0 { without_last(s.search.query) } else { "" }
+            launcher_filter(mut s.search)
+        } else if k == 116 { load_commands(mut s,true) }
+        else if (k >= 37 && k <= 40) || k == 9 || k == 33 || k == 34 || m.code == 0x20a {
+            let back = if m.code == 0x20a { (k & 0x80000000) == 0 } else { k == 37 || k == 38 || k == 33 || (k == 9 && Win.key(16) < 0) }
+            let by = if k == 33 || k == 34 { n } else if k == 38 || k == 40 { launcher_cols(s.search.mode) } else { 1 }
+            let size = s.search.filtered.len()
+            if size > 0 {
+                s.search.at = if back { s.search.at-std.num.min(s.search.at,by) } else { std.num.min(size-1,s.search.at+by) }
+            }
+        } else { let _ = Win.translate(m)
+            return
+        }
+    } else if m.code == 0x102 && k >= 32 && k <= 65535 && s.search.query.len() < 256 {
+        if k >= 0xd800 && k < 0xdc00 { s.search.pending = k.to_u16()
+            return
+        }
+        let units: Vec<u16> = []
+        if s.search.pending != 0 { units.push(s.search.pending) }
+        units.push(k.to_u16())
+        s.search.pending = 0
+        s.search.query.push(std.utf16.utf16_to_utf8_lossy(units))
+        launcher_filter(mut s.search)
+    } else { let _ = Win.dispatch(m)
+        return
+    }
+    if s.runner.dc != 0 { fit_runner(mut s)
+        draw_runner(s)
+    }
+}
+
+test "launcher orders exact, prefix, substring and abbreviation and handles calculations" {
+    let b = library("","","")
+    b.items = [Entry { name:"",kind:.Result }, Entry { name:"My Note",kind:.File },Entry { name:"Notepad",kind:.Shortcut },Entry { name:"Note",kind:.File }]
+    b.query = "NOTE"
+    match_commands(mut b)
+    assert b.filtered[0] == 3 && b.filtered[1] == 2 && b.filtered[2] == 1
+    b.query = "ntpd"
+    match_commands(mut b)
+    assert b.filtered.len() == 1 && b.filtered[0] == 2
+    b.query = "8*9"
+    match_commands(mut b)
+    assert b.filtered[0] == 0 && b.items[0].name.contains("72")
+}
+
+priv fn launcher_filter(mut b: Library) {
+    if b.mode == FIND { match_commands(mut b) } else { apply_filter(mut b) }
+}
+
+priv fn launcher_cols(mode:u32) -> u64 {
+    if mode == LAUNCH { 5 } else if mode == CONTROL { 2 } else { 1 }
+}
+
+priv fn capacity(mode:u32,a:Rect,u:i32) -> u64 {
+    if mode == FIND { return row_count(a,u) }
+    let h = if mode == LAUNCH { 8*u } else { 5*u }
+    launcher_cols(mode)*std.num.max(1,(a.height()-11*u)/h).to_u64()
+}
+
+priv fn tile_box(mode:u32,a:Rect,u:i32,i:u64) -> Rect {
+    let cols = launcher_cols(mode)
+    let h = if mode == LAUNCH { 8*u } else { 5*u }
+    let w = (a.width()-2*u)/cols.to_i32()
+    box_at(u+(i%cols).to_i32()*w,7*u+(i/cols).to_i32()*h,w-4,h-4)
+}
+
+priv fn entry_icon(name:str) -> u32 {
+    match name {
+        "Notepad" | "Clipboard" => NOTES_ICON
+        "Calculator" => CALC_ICON
+        "Date and time" => CAL_ICON
+        "Pictures" | "Paint" | "Background" | "Colors" | "Themes" => PHOTO_ICON
+        "Downloads" | "Windows Update" | "Backup" => DOWNLOAD_ICON
+        "Recycle Bin" => BIN_ICON
+        "This PC" | "Open Files" => FILES
+        "Applications" | "All installed apps" => LAUNCH
+        _ => CONTROL
+    }
+}
+
+priv fn grid_tiles(s: Session, dim:u32) needs { Win } {
+    let a = s.runner.area
+    let dc = s.runner.dc
+    let u = s.style.unit
+    let b = s.search
+    let n = capacity(b.mode,a,u)
+    let first = b.at/n*n
+    let count = std.num.min(n,b.filtered.len()-first)
+    let apps = b.mode == LAUNCH
+    let light = enabled(s.bits,LIGHT)
+    for i in 0..count {
+        let e = b.items[b.filtered[first+i]]
+        let r = tile_box(b.mode,a,u,i)
+        if i+first == b.at { rounded(dc,r,if light { 0xfde5ce } else { 0x734922 },u) }
+        else if !apps { rounded(dc,r,if light { 0xffffff } else { 0x3a3735 },u) }
+        let d = if apps { 4*u } else { 2*u }
+        let x = if apps { r.l+(r.width()-d)/2 } else { r.l+u }
+        let y = if apps { r.t+u } else { r.t+(r.height()-d)/2 }
+        if !apps && control_badge(dc,e.name,box_at(x,y,d,d)) { }
+        else if !apps || !extra_enabled(s,SYSTEM_ICONS) || !native_icon(dc,e.path,x,y,d) {
+            draw_symbol(s,dc,entry_icon(e.name),box_at(x,y,d,d))
+        }
+        let title = if apps { box_at(r.l,r.t+5*u,r.width(),2*u) } else { box_at(r.l+4*u,r.t,r.width()-4*u,r.height()) }
+        label(dc,title,e.name,s.style.fg,if apps { 1 } else { 0 })
+    }
+    if count == 0 { label(dc,box_at(0,8*u,a.width(),8*u),"No matches",dim,1) }
+}
+
+test "command and tile layouts fit in popovers" {
+    for mode in [LAUNCH,CONTROL] {
+        let a = box_at(5,15,600,486)
+        for i in 0..capacity(mode,a,12) {
+            let r = tile_box(mode,a,12,i)
+            assert r.b < a.height()-4*12 && r.r < a.width()
+        }
+    }
+}
+
+priv fn fit_runner(mut s: Session) needs { Win } {
+    let a = s.runner.area
+    let u = s.style.unit
+    let mode = s.search.mode
+    let n = s.search.filtered.len().to_i32()
+    let rows = if mode == LAUNCH { 11+8*std.num.clamp((n+4)/5,1,4) }
+        else if mode == CONTROL { 11+5*std.num.clamp((n+1)/2,1,6) }
+        else { 12+4*std.num.clamp(n,1,7) }
+    let height = std.num.min(rows*u,usable(s).b-a.t-u)
+    if a.height() != height && height >= 16*u {
+        let _ = Win.show(s.popshade.id,0)
+        let _ = prepare(mut s.runner,box_at(a.l,a.t,a.width(),height),2*u)
+    }
+    if s.runner.dc != 0 { build_shadow(mut s.popshade,s.runner,u) }
+}

@@ -126,6 +126,7 @@ priv extern service Win {
     fn related(hwnd: u64, cmd: u32) -> u64 = "GetWindow"
     fn attr(hwnd: u64, index: i32) -> u64 = "GetWindowLongPtrA"
     fn set(hwnd: u64, index: i32, data: u64) -> u64 = "SetWindowLongPtrA"
+    fn query_icon(hwnd:u64, msg:u32, kind:u64, dpi:u64, flags:u32, ms:u32, mut result:u64) -> u64 = "SendMessageTimeoutW"
     fn icon(hwnd: u64, index: i32) -> u64 = "GetClassLongPtrA"
     fn title(hwnd: u64, @ptr mut buf: [u16], size: i32) -> i32 = "GetWindowTextW"
     fn work(action: u32, arg: u32, mut area: Rect, flags: u32) -> i32 = "SystemParametersInfoW"
@@ -153,6 +154,22 @@ priv extern service Win {
     fn mode(dc: u64, mode: i32) -> i32 = "SetBkMode"
     fn text(dc: u64, @ptr data: [u16], count: i32, mut rect: Rect, flags: u32) -> i32 = "DrawTextW"
     fn draw_icon(dc: u64, x: i32, y: i32, icon: u64, w: i32, h: i32, step: u32, brush: u64, flags: u32) -> i32 = "DrawIconEx"
+    fn draw_arc(g:u64, pen:u64, x:i32, y:i32, w:i32, h:i32, start:f32, sweep:f32) -> i32 = "GdipDrawArcI"
+    fn rectangle(g: u64, pen: u64, x: i32, y: i32, w: i32, h: i32) -> i32 = "GdipDrawRectangleI"
+    fn capture(hwnd:u64) -> u64 = "SetCapture"
+    fn captured() -> u64 = "GetCapture"
+    fn uncapture() -> i32 = "ReleaseCapture"
+    fn accept_drop(hwnd: u64, accept: i32) = "DragAcceptFiles"
+    fn dropped(handle: u64, index: u32, @ptr mut name: [u16], count: u32) -> u32 = "DragQueryFileW"
+    fn finish_drop(handle: u64) = "DragFinish"
+    fn notice(name: std.ffi.CStr) -> u32 = "RegisterWindowMessageA"
+    fn appbar(op: u32, mut band: Band) -> u64 = "SHAppBarMessage"
+    fn menu_for(hwnd: u64) -> u64 = "GetMenu"
+    fn menu_count(menu: u64) -> i32 = "GetMenuItemCount"
+    fn submenu(menu: u64, i: i32) -> u64 = "GetSubMenu"
+    fn menu_id(menu: u64, i: i32) -> u32 = "GetMenuItemID"
+    fn menu_state(menu: u64, pos: u32, flags: u32) -> u32 = "GetMenuState"
+    fn menu_text(menu: u64, pos: u32, @ptr mut buf: [u16], n: i32, flags: u32) -> i32 = "GetMenuStringW"
     fn menu() -> u64 = "CreatePopupMenu"
     fn append(menu: u64, flags: u32, id: u64, @ptr label: [u16]) -> i32 = "AppendMenuW"
     fn choose(menu: u64, flags: u32, x: i32, y: i32, arg: i32, hwnd: u64, rect: u64) -> i32 = "TrackPopupMenu"
@@ -171,6 +188,16 @@ priv extern service Win {
 @c_fn("tide_window_proc")
 pub fn window_proc(hwnd: u64, msg: u32, wp: u64, lp: u64) -> u64 {
     provide { Win } {
+        if msg >= 0xc000 && Win.property(hwnd,c"PanelRestart") == msg.to_u64() {
+            let _ = Win.post(hwnd,0x8073,0,0)
+            return 0
+        }
+        if msg == 0x8070 && wp == 1 { let _ = Win.post(hwnd,0x8071,0,0)
+            return 0
+        }
+        if msg == 6 && (wp & 65535) == 0 && Win.property(hwnd,c"TideSearch") != 0 {
+            let _ = Win.post(hwnd,0x8072,0,0)
+        }
         if msg == 33 && Win.property(hwnd,c"TideFiles") == 0 { return 3 } // MA_NOACTIVATE for pointer clicks
         if msg == 16 {
             if Win.property(hwnd,c"TideFiles") != 0 { let _ = Win.post(hwnd,0x8001,0,0) }
@@ -193,12 +220,13 @@ pub fn window_proc(hwnd: u64, msg: u32, wp: u64, lp: u64) -> u64 {
 }
 
 @derive(Eq)
-priv struct App { hwnd: u64, title: str }
+priv struct App { hwnd: u64, title: str, image: u64 = 0 }
 
 priv fn list_apps() -> Vec<App> needs { Win } {
     let apps: Vec<App> = []
     let buf = Vec.filled<u16>(512, 0)
     let hwnd = Win.top(0)
+    let deadline = now_us()+6000
     // Bound traversal even if the Z order changes during enumeration.
     for _ in 0..4096 {
         if hwnd == 0 || apps.len() == 256 { break }
@@ -211,7 +239,13 @@ priv fn list_apps() -> Vec<App> needs { Win } {
                 if n > 0 {
                     let title = std.utf16.utf16_to_utf8_lossy(buf[0..n.to_u64()])
                     if title != "Program Manager" {
-                        apps.push(App { hwnd, title: move title })
+                        // Ask for the window-specific large icon outside of
+                        // animation painting. Never wait for a hung window.
+                        let image:u64 = 0
+                        if apps.len() < 32 && now_us() < deadline {
+                            let _ = Win.query_icon(hwnd,0x7f,1,0,0x23,3,mut image)
+                        }
+                        apps.push(App { hwnd, title: move title,image })
                     }
                 }
             }
@@ -315,12 +349,17 @@ priv struct Style {
 priv fn style(bits: u32, font: u64) -> Style needs { Win } {
     let u = std.num.clamp(Win.dpi().to_i32() / 8, 10, 36)
     if enabled(bits, LIGHT) {
-        return Style { bg: 0xfbf6f2, fg: 0x241b17, card: 0xeee4de, accent: 0xc45914, unit: u, font }
+        return Style { bg: 0xffffff, fg: 0x242121, card: 0xf6f3f1, accent: 0xf17d08, unit: u, font }
     }
     Style { unit: u, font }
 }
 
 priv struct Session {
+    shade:Panel, popshade:Panel,
+    last_area: Rect = Rect {}, drag: Size = Size {}, dragging: bool = false,
+    runner: Panel, search: Library, catalog: Vec<Entry>, cached: u64 = 0, return_to: u64 = 0,
+    registered: bool = false, reposition: bool = false, reserved: Rect = Rect {}, screen: Rect = Rect {},
+    headings: Vec<Heading>, bold: u64, headline: u64,
     origins: Vec<Rect>, phase: f64 = 0.0, view_from: f64 = 0.0, exiting: bool = false, pending_window: u64 = 0,
     before_view: Vec<App>, transition: bool = false,
     sink: Rect = Rect {}, opening: bool = false, genie_phase: f64 = 0.0, from_phase: f64 = 0.0, minimized_page: u32 = 0,
@@ -337,7 +376,8 @@ priv struct Session {
 }
 
 priv fn icon(dc: u64, app: App, slot: Rect, size: i32) needs { Win } {
-    let img = Win.icon(app.hwnd, -14)
+    let img = app.image
+    if img == 0 { img = Win.icon(app.hwnd,-14) }
     if img == 0 { img = Win.icon(app.hwnd, -34) }
     let x = slot.l + (slot.width() - size) / 2
     let y = slot.t + (slot.height() - size) / 2
@@ -378,26 +418,8 @@ priv fn paint_shell(mut s: Session) needs { Win } {
     let st = s.style
     let u = st.unit
     let a = s.work
-    if !s.suppressed && enabled(s.bits, BAR) && !overlaps(box_at(a.l, a.t, a.width(), 3 * u), s.avoid) && prepare(mut s.bar, box_at(a.l, a.t, a.width(), 3 * u), 0) {
-        let dc = s.bar.dc
-        let old = Win.select(dc, st.font)
-        fill(dc, box_at(0, 0, a.width(), 3 * u), st.bg)
-        label(dc, box_at(u, 0, 5 * u, 3 * u), "Tide", st.accent, 0)
-        if enabled(s.bits, OVERVIEW) { label(dc, box_at(6 * u, 0, 8 * u, 3 * u), "Overview", st.fg, 0) }
-        if enabled(s.bits,FILES) { label(dc,box_at(15*u,0,5*u,3*u),"Files",st.fg,0) }
-        if enabled(s.bits,LAUNCH) { label(dc,box_at(20*u,0,5*u,3*u),"Apps",st.fg,0) }
-        if enabled(s.bits,FIND) { label(dc,box_at(25*u,0,7*u,3*u),"Search",st.fg,0) }
-        if enabled(s.bits,CONTROL) { label(dc,box_at(a.width()-31*u,0,8*u,3*u),"Controls",st.accent,1) }
-        if enabled(s.bits, ACTIVE) && a.width()>66*u {
-            for app in s.apps {
-                if app.hwnd == s.active {
-                    label(dc, box_at(33 * u, 0, a.width() - 65 * u, 3 * u), app.title, st.fg, 0)
-                }
-            }
-        }
-        if s.time != "" { label(dc, box_at(a.width() - 22 * u, 0, 21 * u, 3 * u), s.time, st.fg, 2) }
-        let _ = Win.select(dc, old)
-        present(s.bar)
+    if !s.suppressed && enabled(s.bits, BAR) && (s.avoid.t >= a.t+2*u || !overlaps(box_at(a.l, a.t, a.width(), 3 * u), s.avoid)) && prepare(mut s.bar, box_at(a.l, a.t, a.width(), 3 * u), 0) {
+        paint_bar(mut s)
     } else { let _ = Win.show(s.bar.id, 0) }
     place_dock(mut s)
     if !s.suppressed && enabled(s.bits, STAGE) { paint_strip(mut s) }
@@ -407,11 +429,13 @@ priv fn paint_shell(mut s: Session) needs { Win } {
 priv fn refresh(mut s: Session, force: bool) needs { Win } {
     let area = Rect {}
     if Win.work(48, 0, mut area, 0) == 0 { return }
-    let active = Win.foreground()
+    let focus = Win.foreground()
+    let active = if focus == s.runner.id { s.return_to } else { focus }
     let monitor = Monitor {}
     if extra_enabled(s,FOLLOW) && active != 0 && Win.monitor_info(Win.monitor(active,2),mut monitor) != 0 {
         area = monitor.work
     } else { monitor.screen = box_at(0,0,Win.metric(0),Win.metric(1)) }
+    area = desktop_band(mut s,monitor.screen,area)
     let bounds = Rect {}
     let valid = active != 0 && active != Win.shell() && active != Win.desktop_window() && Win.title_length(active) > 0 && (Win.attr(active,-20) & 0x80) == 0 && active != s.bar.id && active != s.dock.id && active != s.strip.id && Win.bounds(active, mut bounds) != 0
     let avoid = if valid && enabled(s.bits, CLEAR) && Win.minimized(active) == 0 { bounds } else { Rect {} }
@@ -425,6 +449,10 @@ priv fn refresh(mut s: Session, force: bool) needs { Win } {
         s.work = area
         s.apps = move apps
         s.active = active
+        if Win.visible(s.hub.id) != 0 {
+            if active == s.hub.id { shadow_at(s.shade,s.hub,s.style.unit) }
+            else { let _ = Win.show(s.shade.id,0) }
+        }
         s.time = move time
         s.suppressed = hide
         paint_shell(mut s)
@@ -465,6 +493,7 @@ priv fn overview(mut s: Session) needs { Win } {
     if s.work.width() < 256 || s.work.height() < 6 * u || !prepare(mut s.view, s.work, 0) { return }
     s.before_view = s.apps.clone()
     s.apps = list_apps()
+    if Win.visible(s.hub.id) != 0 { s.apps.push(App { hwnd:s.hub.id,title:"Files" }) }
     if s.same_app != 0 {
         let pid: u32 = 0
         let _ = Win.process(s.same_app,mut pid)
@@ -509,6 +538,7 @@ priv fn overview(mut s: Session) needs { Win } {
     reset_hover(mut s)
     let _ = Win.show(s.dock.id, 0)
     let _ = Win.show(s.strip.id, 0)
+    let _ = Win.show(s.shade.id,0)
     let _ = Win.show(s.bar.id, 0)
     s.transition = !s.reduced && enabled(s.bits,MOTION) && s.apps.len() > 0
     s.exiting = false
@@ -550,11 +580,11 @@ priv fn bind_keys(mut s: Session) needs { Win } {
     }
     if conflict { let _ = Win.alert(0,c"One or more shortcuts are busy. Use Ctrl+Alt+T to access all enabled features.",c"Tide",48) }
     let _ = Win.kill(s.bar.id,4)
-    if enabled(s.bits,HOT | AUTOHIDE) { let _ = Win.timer(s.bar.id,4,125,0) }
+    if enabled(s.bits,HOT | AUTOHIDE | CLEAR) { let _ = Win.timer(s.bar.id,4,125,0) }
 }
 
 priv fn settings(mut s: Session, path: str) needs { Win, std.sys.Fs } {
-    close_hub(mut s,false)
+    hide_runner(mut s,false)
     close_view(mut s)
     let menu = Win.menu()
     if menu == 0 { return }
@@ -590,10 +620,12 @@ priv fn settings(mut s: Session, path: str) needs { Win, std.sys.Fs } {
     add_item(menu,themes,16,"Presets")
     add_item(menu,0,0x800,"")
     add_item(menu,31,if (s.bits & PAUSE) != 0 { 8 } else { 0 },"Pause Tide")
+    add_item(menu,112,0,"Windows taskbar settings…")
     add_item(menu,110,0,"Reset switches")
     add_item(menu,111,0,"Quit Tide")
     let cmd = popup(menu,s.bar.id)
     if cmd == 111 { Win.quit(0) }
+    if cmd == 112 { launch("ms-settings:taskbar") }
     if cmd >= 100 && cmd <= 105 { shortcut(mut s,cmd.to_u64()-98) }
     if cmd >= 200 && cmd < 208 {
         let _ = s.pins.try_remove(cmd.to_u64()-200)
@@ -607,7 +639,7 @@ priv fn settings(mut s: Session, path: str) needs { Win, std.sys.Fs } {
         }
         else if cmd >= 300 { s.extras = switch_extra(s.extras,cmd) }
         else if cmd == 120 { s.bits = DEFAULTS | LIGHT }
-        else if cmd == 121 { s.bits = DEFAULTS }
+        else if cmd == 121 { s.bits = DEFAULTS & (ALL ^ LIGHT) }
         else if cmd == 122 { s.bits = DEFAULTS & (ALL ^ (ZOOM | BLEND | MOTION | GENIE | LIVE)) }
         else if cmd == 123 { s.bits = OVERVIEW | FILES | LAUNCH | FIND | TILES | GROUPS | CONTROL | LOOK | LABELS }
         else {
@@ -615,8 +647,10 @@ priv fn settings(mut s: Session, path: str) needs { Win, std.sys.Fs } {
             for _ in 1..cmd { flag *= 2 }
             s.bits = s.bits ^ flag
         }
+        if !enabled(s.bits,s.lib.mode) { close_hub(mut s,false) }
         cache_pins(mut s)
         apply_style(mut s)
+        if Win.visible(s.hub.id) != 0 { paint_hub(s) }
         s.dock_revealed = false
         s.hover = -1
         bind_keys(mut s)
@@ -635,10 +669,14 @@ priv fn settings(mut s: Session, path: str) needs { Win, std.sys.Fs } {
 }
 
 priv fn shortcut(mut s: Session, id: u64) needs { Win, std.sys.Fs } {
-    if id == 2 { close_hub(mut s,false)
+    if id >= 4 && id <= 6 { toggle_runner(mut s,modes()[id-3])
+        return
+    }
+    hide_runner(mut s,false)
+    if id == 2 { if s.animating { close_hub(mut s,false) }
         overview(mut s)
-    } else if id >= 3 && id <= 6 {
-        let mode = modes()[id-3]
+    } else if id == 3 {
+        let mode = FILES
         if s.animating && s.lib.mode == mode {
             s.minimized_page = if s.opening { mode } else { 0 }
             let reverse = !s.opening
@@ -649,7 +687,7 @@ priv fn shortcut(mut s: Session, id: u64) needs { Win, std.sys.Fs } {
         }
         else { show_page(mut s,mode) }
     } else if id == 7 {
-        close_hub(mut s,false)
+        if Win.foreground() == s.hub.id { return }
         close_view(mut s)
         let hwnd = s.active
         window_menu(mut s,hwnd)
@@ -661,7 +699,7 @@ priv fn timer_event(mut s: Session, id: u64) needs { Win } {
         if id == 7 { dismiss_peek(mut s) }
         return
     }
-    if Win.visible(s.hub.id) != 0 && id == 1 && Win.foreground() == s.hub.id { return }
+    if id == 8 && Win.foreground() != s.active && Win.foreground() != s.runner.id && Win.visible(s.view.id) == 0 { refresh(mut s,false) }
     if Win.visible(s.view.id) != 0 {
         if id == 1 && Win.foreground() != s.view.id { close_view(mut s) }
         return
@@ -676,7 +714,7 @@ priv fn timer_event(mut s: Session, id: u64) needs { Win } {
         if Win.pointer(mut pos) == 0 || s.suppressed { return }
         let hit = s.dock.area.hit(pos.w,pos.h)
         let corner = pos.w == s.work.l && pos.h == s.work.t
-        if enabled(s.bits,HOT) && corner && !s.corner && Win.visible(s.hub.id) == 0 {
+        if enabled(s.bits,HOT) && corner && !s.corner && s.runner.dc == 0 {
             s.corner = true
             overview(mut s)
             return
@@ -689,7 +727,7 @@ priv fn timer_event(mut s: Session, id: u64) needs { Win } {
             else if extra_enabled(s,RIGHT) { pos.w >= s.dock.area.r && pos.w < s.work.r }
             else { pos.h >= s.dock.area.b && pos.h < s.work.b }
         let reveal_dock = edge || (s.dock_revealed && (hit || bridge))
-        if enabled(s.bits,AUTOHIDE) && reveal_dock != s.dock_revealed {
+        if enabled(s.bits,AUTOHIDE | CLEAR) && reveal_dock != s.dock_revealed {
             s.dock_revealed = reveal_dock
             s.lens.last = now_us()
             paint_shell(mut s)
@@ -698,7 +736,23 @@ priv fn timer_event(mut s: Session, id: u64) needs { Win } {
 }
 
 priv fn handle(mut s: Session, m: Message, path: str) needs { Win, std.sys.Fs } {
+    if m.hwnd == s.dock.id && m.code == 0x233 { pin_drop(mut s,m.wp)
+        return
+    }
+    if m.hwnd == s.runner.id && s.runner.dc != 0 {
+        runner_input(mut s,m)
+        return
+    }
+    if m.code == 0x8073 && m.hwnd == s.bar.id {
+        free_band(mut s)
+        s.reposition = true
+        return
+    }
+    if m.code == 0x8071 { s.reposition = true
+        return
+    }
     let opened = Win.visible(s.view.id) != 0
+    if s.runner.dc != 0 && m.code == 0x201 && m.hwnd != s.runner.id && m.hwnd != s.dock.id && m.hwnd != s.bar.id { hide_runner(mut s,false) }
     if m.code == 0x2a3 && m.hwnd == s.dock.id {
         hover_at(mut s,-1)
         return
@@ -719,6 +773,9 @@ priv fn handle(mut s: Session, m: Message, path: str) needs { Win, std.sys.Fs } 
         return
     }
     if m.hwnd == s.hub.id && s.hub.dc != 0 {
+        if s.dragging && (m.code == 0x200 || m.code == 0x202) { file_drag(mut s,m)
+            return
+        }
         if m.code == 0x8001 { close_hub(mut s,false)
             return
         }
@@ -734,6 +791,10 @@ priv fn handle(mut s: Session, m: Message, path: str) needs { Win, std.sys.Fs } 
         if m.hwnd == s.dock.id || m.hwnd == s.strip.id {
             let dock = m.hwnd == s.dock.id
             let along = if dock { if extra_enabled(s,LEFT | RIGHT) { m.y-s.dock.area.t } else { m.x-s.dock.area.l } } else { m.y-s.strip.area.t }
+            if dock && index_at(s.lens,along) == 0 {
+                file_menu(mut s,path)
+                return
+            }
             let i = if dock { index_at(s.lens,along)-first_window(s) } else { (along-s.style.unit/2)/step(s) }
             if i >= 0 && i.to_u64() < s.apps.len() && enabled(s.bits,TILES | GROUPS) {
                 let hwnd = s.apps[i.to_u64()].hwnd
@@ -780,13 +841,7 @@ priv fn handle(mut s: Session, m: Message, path: str) needs { Win, std.sys.Fs } 
     let u = s.style.unit
     if m.hwnd == s.bar.id && click {
         let x = m.x - s.bar.area.l
-        if x >= 6*u && x < 14*u && enabled(s.bits,OVERVIEW) { shortcut(mut s,2) }
-        else if x >= 15*u && x < 20*u && enabled(s.bits,FILES) { shortcut(mut s,3) }
-        else if x >= 20*u && x < 25*u && enabled(s.bits,LAUNCH) { shortcut(mut s,4) }
-        else if x >= 25*u && x < 32*u && enabled(s.bits,FIND) { shortcut(mut s,5) }
-        else if x >= s.work.width()-22*u && extra_enabled(s,CALENDAR | RESOURCES) { paint_today(mut s) }
-        else if x >= s.work.width()-31*u && enabled(s.bits,CONTROL) { shortcut(mut s,6) }
-        else { settings(mut s,path) }
+        bar_click(mut s,x,path)
     } else if m.hwnd == s.dock.id {
         dock_input(mut s,m,click)
     } else if m.hwnd == s.strip.id && click {
@@ -812,17 +867,22 @@ priv fn desktop() -> u8 needs { Win, std.sys.Env, std.sys.Fs } {
             if n < 65536 { bits = (n & 32767) | EXTRAS | (if (n & 32768) != 0 { PAUSE } else { 0 }) }
         }
     }
-    let font = Win.font(-Win.dpi().to_i32() / 7, 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 5, 0, c"Segoe UI")
+    let bold = Win.font(-Win.dpi().to_i32()/7,0,0,0,600,0,0,0,1,0,0,5,0,c"Segoe UI")
+    let headline = Win.font(-Win.dpi().to_i32()/5,0,0,0,500,0,0,0,1,0,0,5,0,c"Segoe UI")
+    defer { let _ = Win.delete(bold)
+        let _ = Win.delete(headline)
+    }
+    let font = Win.font(-Win.dpi().to_i32() / 7, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, c"Segoe UI")
     let home = std.sys.Env.var("USERPROFILE") ?? "C:\\"
     let lib = library(home, std.sys.Env.var("APPDATA") ?? "", std.sys.Env.var("PROGRAMDATA") ?? "")
     let gfx: u64 = 0
     if Win.gfx_start(mut gfx, GraphicsInput {}, 0) != 0 { gfx = 0 }
     let motion: i32 = 1
     let _ = Win.system_pref(0x1042, 0, mut motion, 0)
-    let s = Session { origins: [],before_view: [],art: make_symbols(gfx), pin_art: [], today: panel(), peek: panel(), extras: read_extras(base), hub: panel(), ghost: panel(), lib: move lib, gfx, pins: [], store: base.clone(),
+    let s = Session { shade:shadow_panel(),popshade:shadow_panel(),runner:panel(),search:library(home,std.sys.Env.var("APPDATA") ?? "",std.sys.Env.var("PROGRAMDATA") ?? ""),catalog:[],headings: [],bold,headline,origins: [],before_view: [],art: make_symbols(gfx), pin_art: [], today: panel(), peek: panel(), extras: read_extras(base), hub: panel(), ghost: panel(), lib: move lib, gfx, pins: [], store: base.clone(),
         stages: [[], [], []], undo: [], reduced: motion == 0, bits, bar: panel(), dock: panel(), strip: panel(), view: panel(),
         style: style(bits, font), apps: [], cells: [], thumbs: [], targets: [], time: "" }
-    if s.peek.id == 0 || s.today.id == 0 || s.hub.id == 0 || s.ghost.id == 0 || s.bar.id == 0 || s.dock.id == 0 || s.strip.id == 0 || s.view.id == 0 { return 2 }
+    if s.runner.id == 0 || s.peek.id == 0 || s.today.id == 0 || s.hub.id == 0 || s.ghost.id == 0 || s.bar.id == 0 || s.dock.id == 0 || s.strip.id == 0 || s.view.id == 0 { return 2 }
     if (std.sys.Env.arg(0) ?? "") == "--self-check" {
         let result = self_check(mut s)
         clear_buffer(mut s.bar)
@@ -836,6 +896,9 @@ priv fn desktop() -> u8 needs { Win, std.sys.Env, std.sys.Fs } {
         release_art(mut s)
         return 3
     }
+    let _ = Win.mark(s.bar.id,c"PanelRestart",Win.notice(c"TaskbarCreated").to_u64())
+    let _ = Win.mark(s.runner.id,c"TideFiles",1)
+    let _ = Win.mark(s.runner.id,c"TideSearch",1)
     let _ = Win.mark(s.hub.id,c"TideFiles",1)
     s.dock.rgba = true
     let _ = Win.mark(s.dock.id,c"TideSurface",1)
@@ -850,12 +913,18 @@ priv fn desktop() -> u8 needs { Win, std.sys.Env, std.sys.Fs } {
     apply_style(mut s)
     bind_keys(mut s)
     refresh(mut s, true)
-    if Win.timer(s.bar.id, 1, 1500, 0) == 0 { release_art(mut s)
+    if Win.timer(s.bar.id, 1, 1500, 0) == 0 { free_band(mut s)
+        release_art(mut s)
         return 4
     }
+    let _ = Win.timer(s.bar.id,8,225,0)
     dispatch_loop(mut s,path)
     close_view(mut s)
     clear_buffer(mut s.bar)
+    free_band(mut s)
+    hide_runner(mut s,false)
+    clear_buffer(mut s.shade)
+    clear_buffer(mut s.popshade)
     clear_buffer(mut s.dock)
     clear_buffer(mut s.strip)
     clear_buffer(mut s.today)

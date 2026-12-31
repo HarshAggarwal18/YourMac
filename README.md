@@ -1,4 +1,4 @@
-# Tide 0.3.0
+# Tide 0.4.0
 
 A modular Windows desktop companion written in Blood. This is an **unsigned
 experimental build for Windows 11 x64**. Test in a disposable VM before using
@@ -11,10 +11,24 @@ it with personal files. Keep Windows security controls enabled.
 Extract the Windows archive and run **Tide.exe** as a normal user. No installer
 or sign-in is required. Windows Explorer, Start, Snap and the taskbar stay in place.
 
-**Ctrl+Alt+T** opens Tide's menu even when the panels are hidden. By default
-**Avoid active window** hides individual panels that would obscure the foreground
-window. A maximized window can hide both bars. For a permanent overlay, clear
-this switch under **Overview and appearance**. This can cover app controls.
+**Ctrl+Alt+T** opens preferences. Start with the light appearance and
+translucent bars on a fresh profile. Existing preferences carry over.
+To use the new defaults, choose **Reset switches**. This resets feature
+preferences and keeps your pinned paths and tags.
+
+Tide requests a top edge through the Windows appbar API so a maximized
+application can use the rest of the workspace. **Desktop and widgets →
+Reserve top bar space** controls the request. **Avoid active window**
+hides overlays where they would obscure the foreground window. Move to
+the dock edge of the working area to reveal it. Windows may manage or
+deny reserved space. Pause or quit Tide to release the reservation.
+
+For the look in the demo, right-click **assets/Headlands.png** in Explorer
+and choose **Set as desktop background**. For a single visible dock, use
+the active name in the top bar → **Windows taskbar settings** → **Taskbar
+behaviors** → **Automatically hide the taskbar**. Both changes are optional,
+persist in Windows and can be reversed in Personalization. Tide never hides
+the Windows taskbar itself.
 
 | Shortcut | Action |
 |---|---|
@@ -26,7 +40,7 @@ this switch under **Overview and appearance**. This can cover app controls.
 | Ctrl+Alt+C | Control Center |
 | Ctrl+Alt+W | Layouts and stage groups for the active window |
 
-Click **Tide** or right-click the menu bar for the same menu. If the primary
+Click the **three vertical bars** at top left or right-click the menu bar for the same menu. If the primary
 shortcut is already registered, the app reports the conflict and exits.
 Other busy shortcuts leave their corresponding menu actions available.
 
@@ -35,18 +49,47 @@ devices → Touchpad → Advanced gestures**. Record Ctrl+Alt+Up as the custom
 upward swipe. Save the old assignment first. This is a Windows shortcut
 mapping, so Windows owns gesture recognition and restoration.
 
-## Motion in 0.3
+## Windows Explorer integration
+
+Click the first dock icon to open your user folder in Windows Explorer.
+Right-click for locations, both file browsers and taskbar settings.
+Shift-click or press **Ctrl+Alt+F** for Tide Files when enabled. If you
+minimized Tide Files, the next click restores it.
+
+**Desktop and widgets → Open folders in Windows Explorer** is on by default.
+It applies to the dock, Pictures, Downloads, pinned folders, the Go menu
+and folder results in Search. Turn it off with Tide Files enabled to use
+the optional browser shown in the recording. This setting only affects Tide.
+
+## Active desktop
+
+The top bar identifies the foreground application from its title. For an
+accessible standard Windows menu, Tide reads top-level labels and simple
+commands and passes your selection back to the owner. Nested, dynamic,
+owner-drawn and elevated menus can be unavailable. Use the original menu
+in those applications. The **File**, **View**, **Go** and **Windows**
+fallback menus provide Tide navigation and layouts. Disable the menu bridge
+under **Desktop and widgets → Active app menus**.
+
+Search, Applications and Control Center open over Files. Escape dismisses
+them and leaves Files in place. Search keeps Start shortcuts in memory
+for up to one minute. F5 refreshes the list. Type an abbreviation such as
+`ntpd`, use arrows and Enter to launch or switch, and press Ctrl+K for
+item actions. With an external window focused, search for `move window`
+to tile it or `undo window` to restore the most recent layout. Control
+Center opens Windows settings. Device state remains under Windows control.
+
+## Motion
 
 Move across the dock to magnify neighboring icons. The dock keeps its order
-as focus changes. The first four icons open **Files**, **Applications**,
+as focus changes. The first four icons open **Folders**, **Applications**,
 **Search** and **Control Center** when all four features are enabled.
 Minimize Files with the yellow button. Select its icon again to return to
-the same folder. Select it during motion to reverse direction. Tide has one
-shared panel, so switching to another page replaces the minimized page.
+the same folder. Select it during motion to reverse direction. The Genie effect applies to Files. Search and system popovers open directly.
 
 Open **Ctrl+Alt+T → Animation speed and effect**. Quick, Natural and Relaxed
 control the speed of the dock, overview and panel transitions. Genie, Scale
-and Slide and shrink apply to Tide panels. Natural and Genie are the defaults.
+and Slide and shrink apply to Files. Natural and Genie are the defaults.
 
 | Menu | What to change |
 |---|---|
@@ -86,10 +129,10 @@ origin. The overview uses live DWM previews when Windows grants access.
 
 ## Files
 
-Click the folder in the dock. Click a location, or open **More → Drives**.
+Press **Ctrl+Alt+F** to open Tide Files. Drag the title to move Files. Use the sidebar to change locations or open Drives. The three-dot menu opens More.
 Single-click to select and double-click or press Enter to open. The red
 button closes the panel, yellow minimizes it with the selected effect,
-and green toggles its size. Alt+F4 closes the Files panel. **View** offers
+and green toggles its size. Alt+F4 closes the Files panel. The toolbar offers
 List, Icons, Columns and Gallery. Columns shows ancestors, the current
 folder and the selected item's details or children. Gallery shows one
 preview above a strip of items.
@@ -97,10 +140,10 @@ preview above a strip of items.
 | Action | Control |
 |---|---|
 | Narrow results | Type, then Backspace to edit. Esc clears the filter. |
-| Parent / history | Backspace with no filter, or the up/back/forward buttons |
+| Parent / history | Backspace with no filter, or the back/forward buttons |
 | New / cycle / close tab | Ctrl+T / Ctrl+Tab / Ctrl+W. Up to eight locations. |
 | Preview | Space with no filter. Arrows browse. Esc dismisses. |
-| Refresh / change view | F5 / View menu |
+| Refresh / change view | F5 / Ctrl+1 through Ctrl+4 for List, Icons, Columns, Gallery |
 | Make folder / rename | Ctrl+N / F2. Ctrl+A clears the name, Enter saves. |
 | Copy file / cut / paste | Ctrl+C / Ctrl+X / Ctrl+V within Tide Files |
 | Tags, stars, pins, sorting, hidden files | More or right-click the item |
@@ -113,7 +156,7 @@ A move or rename changes the actual filesystem and has no Tide undo.
 Tags, stars and pins are local path references. Reapply them after moves
 or renames. Stars and color filters apply within the current directory.
 
-Use **Pin to dock** for up to eight items. Pinned folders open a stack of
+Drag drive-based files or folders from Explorer onto the dock or use **Pin to dock** for up to eight items. Dropping pins a path and never executes the item. **Desktop and widgets → Everyday dock shortcuts** controls the built-in utility icons. In Tide Files mode, pinned folders open a stack of
 up to 18 visible entries and links to both browsers. Use **Remove pin** in
 Tide's main menu to remove an unavailable item. Open only trusted items.
 Windows can run an executable, shortcut or script when you open it.

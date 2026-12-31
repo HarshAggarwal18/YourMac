@@ -1,0 +1,312 @@
+namespace tide
+
+// APPBARDATA on Win64. Explorer owns the work-area calculation. Never
+// write SPI_SETWORKAREA or change the user's taskbar settings.
+@repr(C) @derive(Copy)
+priv struct Band {
+    size: u32 = 48, hwnd: u64, message: u32 = 0x8070, edge: u32 = 1,
+    area: Rect = Rect {}, param: u64 = 0
+}
+
+priv fn free_band(mut s: Session) needs { Win } {
+    if s.registered {
+        let data = Band { hwnd: s.bar.id }
+        let _ = Win.appbar(1,mut data)
+        s.registered = false
+    }
+    s.reserved = Rect {}
+}
+
+priv fn desktop_band(mut s: Session, screen: Rect, work: Rect) -> Rect needs { Win } {
+    if !enabled(s.bits,BAR) || extra_enabled(s,NO_RESERVE) {
+        free_band(mut s)
+        return work
+    }
+    let h = 3*s.style.unit
+    if s.screen != screen || s.reserved.height() != h || s.reposition {
+        s.reposition = false
+        s.screen = screen
+        let data = Band { hwnd: s.bar.id,area: screen }
+        if !s.registered { s.registered = Win.appbar(0,mut data) != 0 }
+        if s.registered && Win.appbar(2,mut data) != 0 {
+            data.area.b = data.area.t+h
+            if data.area != s.reserved && Win.appbar(3,mut data) != 0 {
+                s.reserved = data.area
+            }
+        }
+    }
+    if s.reserved.width() > 0 && s.reserved.height() == h && overlaps(s.reserved,screen) {
+        return Rect { l: s.reserved.l, t: s.reserved.t,r: s.reserved.r,b: work.b }
+    }
+    work
+}
+
+priv fn usable(s: Session) -> Rect {
+    let a = s.work
+    if enabled(s.bits,BAR) && s.registered && s.reserved.height() > 0 {
+        a.t = s.reserved.b
+    }
+    a
+}
+
+priv fn app_name(title: str) -> str {
+    for sep in [" — "," - "," – "] {
+        let parts = title.split(sep)
+        if parts.len() > 1 { return parts[parts.len()-1].clone() }
+    }
+    title.clone()
+}
+
+priv fn current_name(s: Session) -> str {
+    if hub_active(s) { return if s.lib.mode == LAUNCH { "Applications" } else if s.lib.mode == CONTROL { "Controls" } else { "Files" } }
+    if enabled(s.bits,ACTIVE) {
+        for app in s.apps { if app.hwnd == s.active { return app_name(app.title) } }
+    }
+    "Desktop"
+}
+
+priv fn hub_active(s: Session) -> bool { s.active == s.hub.id && s.hub.dc != 0 }
+
+priv fn menu_label(menu: u64, index: u32) -> str needs { Win } {
+    let chars = Vec.filled<u16>(256,0)
+    let n = Win.menu_text(menu,index,mut chars,256,1024)
+    if n <= 0 { return "" }
+    std.utf16.utf16_to_utf8_lossy(chars[0..n.to_u64()])
+}
+
+priv struct Heading { text: str, command: u32, x: i32, right: i32, menu: u64 = 0 }
+
+priv fn heading(mut s: Session, text: str, command: u32, menu: u64) needs { Win } {
+    let u = s.style.unit
+    let x = if s.headings.len() == 0 { 4*u } else { s.headings[s.headings.len()-1].right }
+    let w = wide(text)
+    let rect = Rect {}
+    let dc = s.bar.dc
+    let _ = Win.text(dc,w,w.len().to_i32()-1,mut rect,0xc20)
+    let width = std.num.min(15*u,rect.width()+2*u)
+    if x+width > s.work.width()-30*u { return }
+    label(dc,box_at(x+u,0,width-2*u,3*u),text,s.style.fg,0)
+    s.headings.push(Heading { text: text.clone(),command,menu,x,right:x+width })
+}
+
+priv fn bar_icons(s: Session) needs { Win } {
+    let g: u64 = 0
+    if s.gfx == 0 || Win.graphics(s.bar.dc,mut g) != 0 { return }
+    defer { let _ = Win.release_gfx(g) }
+    let _ = Win.antialias(g,4)
+    let u = s.style.unit
+    let y = 3*u/2
+    let r = s.work.width()
+    let light = enabled(s.bits,LIGHT)
+    let ink: u32 = if light { 0xff151823 } else { 0xfffafaff }
+    let pen: u64 = 0
+    if Win.pen(ink,2.0,2,mut pen) != 0 { return }
+    defer { let _ = Win.pen_free(pen) }
+    // Three rising strokes form Tide's mark.
+    for i in 0i32..3 {
+        let x = u+i*u/2
+        let h = if i == 1 { 3*u/2 } else { u }
+        gel(g,x,y-h/2,4,h,2,ink,ink)
+    }
+    if enabled(s.bits,FIND) {
+        let x = r-28*u
+        let _ = Win.ring(g,pen,x-u/2,y-u/2,u*5/6,u*5/6)
+        let _ = Win.line(g,pen,x+u/4,y+u/4,x+u/2,y+u/2)
+    }
+    if enabled(s.bits,CONTROL) {
+        for i in 0i32..2 {
+            let x = r-25*u
+            let t = y-u/2+i*(u*2/3)
+            gel(g,x,t,u*4/3,u/3,u/6,ink,ink)
+            gel(g,x+i*u*5/6,t-u/12,u/2,u/2,u/4,ink,ink)
+        }
+    }
+}
+
+priv fn paint_bar(mut s: Session) needs { Win } {
+    let dc = s.bar.dc
+    let st = s.style
+    let u = st.unit
+    let old = Win.select(dc,s.bold)
+    let w = s.work.width()
+    fill(dc,box_at(0,0,w,3*u),if enabled(s.bits,LIGHT) { 0xfffaf7 } else { 0x30221e })
+    bar_icons(s)
+    s.headings.clear()
+    let name = current_name(s)
+    heading(mut s,name,1,0)
+    let _ = Win.select(dc,st.font)
+    let native = if enabled(s.bits,ACTIVE) && !extra_enabled(s,NO_MENUS) && s.active != 0 && s.active != s.hub.id { Win.menu_for(s.active) } else { 0 }
+    if native != 0 {
+        let count = std.num.clamp(Win.menu_count(native),0,12)
+        for i in 0i32..count {
+            let sub = Win.submenu(native,i)
+            let title = menu_label(native,i.to_u32()).replace("&","")
+            if sub != 0 && title != "" { heading(mut s,title,100+i.to_u32(),sub) }
+        }
+    }
+    if s.headings.len() == 1 {
+        for i in 0u64..3 { heading(mut s,["File","View","Go"][i],i.to_u32()+2,0) }
+    }
+    heading(mut s,"Windows",5,0)
+    if s.time != "" { label(dc,box_at(w-23*u,0,22*u,3*u),s.time,st.fg,2) }
+    let _ = Win.select(dc,old)
+    present(s.bar)
+}
+
+// Mirror only enabled leaf commands of a standard Win32 menu. Re-read
+// the owner, submenu, ID and state after the user's selection.
+priv fn pull_down(s:Session,menu:u64) -> i32 needs { Win } {
+    let pos = Size {}
+    let _ = Win.pointer(mut pos)
+    let x = pos.w
+    for item in s.headings {
+        if pos.w >= s.bar.area.l+item.x && pos.w < s.bar.area.l+item.right { x = s.bar.area.l+item.x }
+    }
+    let _ = Win.activate(s.bar.id)
+    let id = Win.choose(menu,0x102,x,s.bar.area.b,0,s.bar.id,0)
+    let _ = Win.dispose(menu)
+    id
+}
+
+priv fn native_menu(s: Session, section: Heading) needs { Win } {
+    let hwnd = s.active
+    let root = Win.menu_for(hwnd)
+    let pos = section.command.to_i32()-100
+    if root == 0 || Win.submenu(root,pos) != section.menu { return }
+    let menu = Win.menu()
+    let ids: Vec<u32> = []
+    let count = std.num.clamp(Win.menu_count(section.menu),0,96)
+    for i in 0i32..count {
+        let id = Win.menu_id(section.menu,i)
+        let state = Win.menu_state(section.menu,i.to_u32(),1024)
+        let name = menu_label(section.menu,i.to_u32())
+        ids.push(id)
+        if (state & 2048) != 0 { add_item(menu,0,2048,"") }
+        else if name != "" {
+            let flags = if id == 0 || id > 65535 || (state & 0x103) != 0 { 1 } else { state & 8 }
+            add_item(menu,i.to_u64()+1,flags,name)
+        }
+    }
+    let cmd = pull_down(s,menu)
+    activate_window(hwnd)
+    if cmd <= 0 || cmd > count || Win.menu_for(hwnd) != root || Win.submenu(root,pos) != section.menu { return }
+    let id = ids[cmd.to_u64()-1]
+    if id == 0 || id > 65535 || Win.menu_id(section.menu,cmd-1) != id || (Win.menu_state(section.menu,cmd.to_u32()-1,1024) & 0x103) != 0 { return }
+    let _ = Win.post(hwnd,0x111,id.to_u64(),0)
+}
+
+priv fn desktop_menu(mut s: Session, cmd: u32, path: str) needs { Win,std.sys.Fs } {
+    let owner = s.active
+    let menu = Win.menu()
+    if cmd == 1 {
+        add_item(menu,30,0,"Tide Settings…       Ctrl+Alt+T")
+        add_item(menu,31,0,"Windows taskbar settings…")
+        add_item(menu,32,0,"Wallpaper…")
+        if enabled(s.bits,CONTROL) { add_item(menu,6,0,"Control Center") }
+    } else if cmd == 2 {
+        if enabled(s.bits,FILES) { add_item(menu,3,0,"Files       Ctrl+Alt+F") }
+        add_item(menu,33,0,"Windows Explorer")
+        if enabled(s.bits,LAUNCH) { add_item(menu,4,0,"Applications") }
+        if enabled(s.bits,FIND) { add_item(menu,5,0,"Search       Ctrl+Alt+Space") }
+        if owner == s.hub.id && s.lib.mode == FILES {
+            add_item(menu,40,0,"New tab")
+            add_item(menu,41,0,"New folder…")
+        }
+    } else if cmd == 3 {
+        if enabled(s.bits,OVERVIEW) { add_item(menu,2,0,"Window Overview") }
+        if enabled(s.bits,TILES|GROUPS) { add_item(menu,34,0,"Window layouts…") }
+        if owner == s.hub.id { add_item(menu,42,0,"View options…") }
+        add_item(menu,30,0,"Tide Settings…")
+    } else if cmd == 4 {
+        let places = locations()
+        for i in 0..places.len() { add_item(menu,10+i,0,places[i]) }
+    } else {
+        if enabled(s.bits,OVERVIEW) { add_item(menu,2,0,"Window Overview       Ctrl+Alt+Up") }
+        if enabled(s.bits,TILES|GROUPS) { add_item(menu,34,0,"Window layouts…") }
+        if s.apps.len() > 0 { add_item(menu,0,2048,"") }
+        for i in 0..s.apps.len() { add_item(menu,i+100,if s.apps[i].hwnd == owner { 8 } else { 0 },s.apps[i].title.replace("&","&&")) }
+    }
+    let n = pull_down(s,menu)
+    if owner != 0 && owner != s.bar.id && owner != Win.shell() && owner != Win.desktop_window() { activate_window(owner) }
+    if n >= 100 { choose_app(mut s,n.to_u64()-100) }
+    else if n == 30 { settings(mut s,path) }
+    else if n == 31 { launch("ms-settings:taskbar") }
+    else if n == 32 { launch("ms-settings:personalization-background") }
+    else if n == 33 { launch(s.lib.home) }
+    else if n == 34 { window_menu(mut s,owner) }
+    else if n >= 40 && n <= 42 && s.hub.dc != 0 {
+        command(mut s,if n == 40 { 13 } else if n == 41 { 20 } else { 28 })
+        paint_hub(s)
+    } else if n >= 10 && n <= 16 {
+        let dest = if n == 10 { s.lib.home.clone() } else { std.path.join_in(.Windows,s.lib.home,locations()[n.to_u64()-10]) }
+        open_location(mut s,dest)
+    } else if n == 3 && Win.visible(s.hub.id) != 0 { show_hub(s) }
+    else if n >= 2 && n <= 6 { shortcut(mut s,n.to_u64()) }
+}
+
+priv fn bar_click(mut s: Session, x: i32, path: str) needs { Win,std.sys.Fs } {
+    let u = s.style.unit
+    let w = s.work.width()
+    if x < 4*u { settings(mut s,path) }
+    else if x >= w-23*u && extra_enabled(s,CALENDAR|RESOURCES) { paint_today(mut s) }
+    else if x >= w-26*u && x < w-23*u && enabled(s.bits,CONTROL) { shortcut(mut s,6) }
+    else if x >= w-30*u && x < w-26*u && enabled(s.bits,FIND) { shortcut(mut s,5) }
+    else {
+        for h in s.headings {
+            if x >= h.x && x < h.right {
+                if h.command >= 100 { native_menu(s,h) }
+                else { desktop_menu(mut s,h.command,path) }
+                return
+            }
+        }
+    }
+}
+
+priv fn open_location(mut s: Session, dest: str) needs { Win,std.sys.Fs } {
+    if use_explorer(s.bits,s.extras) { launch(dest)
+        return
+    }
+    s.minimized_page = 0
+    visit(mut s,dest)
+    show_page(mut s,FILES)
+}
+
+test "active menu names follow the app suffix" {
+    assert app_name("draft.txt - Notepad") == "Notepad"
+    assert app_name("Desk — Photo") == "Photo"
+    assert app_name("Mail") == "Mail"
+}
+
+priv fn use_explorer(bits:u32,extras:u32) -> bool {
+    !enabled(bits,FILES) || (extras & TIDE_FOLDERS) == 0
+}
+
+priv fn file_menu(mut s: Session, path:str) needs { Win,std.sys.Fs } {
+    let menu = Win.menu()
+    add_item(menu,1,0,"Windows Explorer")
+    if enabled(s.bits,FILES) { add_item(menu,2,0,"Tide Files        Ctrl+Alt+F") }
+    add_item(menu,0,0x800,"")
+    let places = locations()
+    for i in 0..places.len() { add_item(menu,i+10,0,places[i]) }
+    add_item(menu,0,0x800,"")
+    add_item(menu,3,0,"Windows taskbar settings…")
+    add_item(menu,4,0,"Tide Settings…")
+    let choice = popup(menu,s.dock.id)
+    if choice == 1 { launch(s.lib.home) }
+    else if choice == 2 { shortcut(mut s,3) }
+    else if choice == 3 { launch("ms-settings:taskbar") }
+    else if choice == 4 { settings(mut s,path) }
+    else if choice >= 10 && choice < 10+places.len().to_i32() {
+        let target = if choice == 10 { s.lib.home.clone() } else { std.path.join_in(.Windows,s.lib.home,places[choice.to_u64()-10]) }
+        open_location(mut s,target)
+    }
+}
+
+test "Explorer owns folder navigation by default, including after upgrading" {
+    assert use_explorer(DEFAULTS,EXTRA_DEFAULT)
+    assert use_explorer(DEFAULTS,30831)
+    let files = switch_extra(EXTRA_DEFAULT,343)
+    assert !use_explorer(DEFAULTS,files)
+    assert use_explorer(DEFAULTS ^ FILES,files)
+    assert switch_extra(files,343) == EXTRA_DEFAULT
+}
