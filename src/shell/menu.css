@@ -1,0 +1,93 @@
+.menu {
+  position: fixed;
+  z-index: 100000;
+  min-width: 180px;
+  max-width: 420px;
+  padding: 5px;
+  border-radius: var(--radius-menu);
+  background: var(--menu-bg);
+  backdrop-filter: var(--blur-strong);
+  -webkit-backdrop-filter: var(--blur-strong);
+  box-shadow:
+    inset 0 0 0 0.5px var(--menu-border),
+    0 0 0 0.5px var(--menu-outline),
+    0 10px 32px rgba(0, 0, 0, 0.22),
+    0 2px 6px rgba(0, 0, 0, 0.1);
+  color: var(--text);
+  font-size: 13px;
+  animation: fade-in calc(0.08s * var(--dur)) ease-out;
+  cursor: default;
+}
+
+.menu-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 9px 0 10px;
+  border-radius: 4px;
+  white-space: nowrap;
+  gap: 2px;
+}
+.menu-item.active,
+.menu-item.sub-open {
+  background: var(--accent);
+  color: #fff;
+}
+.menu-item.active .menu-shortcut,
+.menu-item.sub-open .menu-shortcut,
+.menu-item.active .menu-arrow,
+.menu-item.sub-open .menu-arrow {
+  color: rgba(255, 255, 255, 0.85);
+}
+.menu-item.disabled {
+  color: var(--text-3);
+}
+.menu-item.disabled .menu-shortcut {
+  color: var(--text-3);
+}
+
+.menu-check {
+  width: 14px;
+  margin-left: -3px;
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.menu-label {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-right: 18px;
+}
+.menu-shortcut {
+  display: inline-flex;
+  color: var(--text-2);
+  font-size: 13px;
+  letter-spacing: 0.02em;
+}
+.menu-shortcut .mods {
+  text-align: right;
+  min-width: 30px;
+}
+.menu-shortcut .key {
+  min-width: 14px;
+  margin-left: 1px;
+  text-align: left;
+}
+.menu-arrow {
+  font-size: 17px;
+  line-height: 1;
+  margin-top: -2px;
+  color: var(--text-2);
+}
+.menu-sep {
+  height: 1px;
+  margin: 5px 10px;
+  background: var(--separator);
+}
+:root[data-theme='dark'] .menu-sep {
+  background: rgba(255, 255, 255, 0.12);
+}

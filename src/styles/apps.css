@@ -1,0 +1,326 @@
+/* Shared building blocks for app windows: sidebars, toolbars, lists. */
+
+.app {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  color: var(--text);
+}
+.app-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* Source-list sidebar with real translucency over the wallpaper. */
+.app-sidebar {
+  flex: none;
+  width: 210px;
+  display: flex;
+  flex-direction: column;
+  background: var(--sidebar-bg);
+  backdrop-filter: var(--blur-medium);
+  -webkit-backdrop-filter: var(--blur-medium);
+  border-right: 0.5px solid var(--separator-strong);
+  padding: 52px 10px 10px;
+  overflow-y: auto;
+  user-select: none;
+}
+.app-sidebar > * {
+  flex-shrink: 0;
+}
+:root[data-transparency='reduced'] .app-sidebar {
+  background: var(--window-bg-3);
+}
+.sb-section {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-2);
+  padding: 12px 8px 4px;
+}
+.sb-section:first-child {
+  padding-top: 0;
+}
+.sb-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: default;
+}
+.sb-item > svg {
+  flex: none;
+  color: var(--accent);
+}
+.sb-item.selected {
+  background: var(--pressed);
+}
+.sb-item.drop {
+  background: rgba(var(--accent-rgb), 0.25);
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.sb-item .sb-badge {
+  margin-left: auto;
+  color: var(--text-2);
+  font-size: 12px;
+}
+.sb-item .sb-eject {
+  margin-left: auto;
+  color: var(--text-2);
+}
+
+/* Unified toolbar: tall, draggable, holds the title and controls. */
+.app-toolbar {
+  flex: none;
+  height: 52px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+  background: var(--window-bg);
+  border-bottom: 0.5px solid var(--separator);
+  user-select: none;
+  position: relative;
+  z-index: 2;
+}
+.app-toolbar.clear {
+  border-bottom-color: transparent;
+}
+.app-toolbar.with-lights {
+  padding-left: 86px;
+}
+.app-toolbar .tb-title {
+  font-size: 15px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.app-toolbar .tb-subtitle {
+  font-size: 11px;
+  color: var(--text-2);
+  font-weight: 400;
+}
+.app-toolbar .tb-spacer {
+  flex: 1;
+  align-self: stretch;
+}
+.window.inactive .app-toolbar,
+.window.inactive .app-sidebar {
+  color: var(--text-2);
+}
+.window.inactive .app-toolbar .tb-btn svg,
+.window.inactive .app-sidebar .sb-item > svg {
+  opacity: 0.55;
+}
+.tb-btn {
+  height: 28px;
+  min-width: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  flex: none;
+}
+.tb-btn:hover:not(:disabled) {
+  background: var(--hover);
+}
+.tb-btn:active:not(:disabled),
+.tb-btn.on {
+  background: var(--pressed);
+  color: var(--text);
+}
+.tb-btn:disabled {
+  opacity: 0.35;
+}
+.tb-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+}
+.tb-search {
+  height: 28px;
+  width: 170px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 8px;
+  border-radius: 7px;
+  background: var(--field-bg);
+  color: var(--text-2);
+  flex: none;
+  transition: width 0.2s;
+}
+.tb-search:focus-within {
+  box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.45);
+}
+.tb-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+}
+
+/* Tables (list views). */
+.table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 13px;
+}
+.table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  text-align: left;
+  font-weight: 500;
+  font-size: 12px;
+  color: var(--text-2);
+  height: 26px;
+  padding: 0 8px;
+  background: var(--window-bg);
+  border-bottom: 0.5px solid var(--separator);
+  white-space: nowrap;
+  user-select: none;
+}
+.table th + th {
+  border-left: 0.5px solid var(--separator);
+}
+.table th.sorted {
+  color: var(--text);
+}
+.table td {
+  height: 24px;
+  padding: 0 8px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 0;
+}
+.table tbody tr:nth-child(even) td {
+  background: var(--stripe);
+}
+.table tbody tr.selected td {
+  background: var(--accent);
+  color: #fff;
+}
+.window.inactive .table tbody tr.selected td {
+  background: var(--selection-inactive);
+  color: var(--text);
+}
+.table tbody tr.selected td.dim {
+  color: rgba(255, 255, 255, 0.8);
+}
+.table td.dim {
+  color: var(--text-2);
+}
+.table td.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.empty-state {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--text-2);
+  text-align: center;
+  padding: 20px;
+}
+.empty-state b {
+  color: var(--text);
+  font-size: 15px;
+}
+
+.statusbar {
+  flex: none;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  color: var(--text-2);
+  border-top: 0.5px solid var(--separator);
+  background: var(--window-bg);
+  user-select: none;
+}
+
+/* Sheets */
+.sheet-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  background: rgba(0, 0, 0, 0.08);
+  animation: fade-in 0.15s;
+}
+.sheet {
+  margin-top: 54px;
+  width: min(440px, calc(100% - 40px));
+  padding: 18px 20px 16px;
+  border-radius: 12px;
+  background: var(--popover-bg);
+  backdrop-filter: var(--blur-strong);
+  -webkit-backdrop-filter: var(--blur-strong);
+  box-shadow: inset 0 0 0 0.5px var(--menu-border), 0 0 0 0.5px var(--menu-outline), 0 18px 50px rgba(0, 0, 0, 0.3);
+  animation: sheet-in calc(0.22s * var(--dur)) var(--ease-out);
+}
+@keyframes sheet-in {
+  from {
+    transform: translateY(-16px);
+    opacity: 0;
+  }
+}
+.sheet-title {
+  font-weight: 700;
+  margin-bottom: 4px;
+}
+.sheet-message {
+  color: var(--text-2);
+  font-size: 12px;
+  margin-bottom: 8px;
+}
+.sheet-input {
+  width: 100%;
+  margin: 8px 0 4px;
+}
+.sheet-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 12px;
+}
+.sheet-row label {
+  width: 60px;
+  text-align: right;
+  color: var(--text-2);
+}
+.sheet-row select {
+  flex: 1;
+}
+.sheet-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+}

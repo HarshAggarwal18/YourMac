@@ -1,0 +1,35 @@
+.textedit {
+  display: flex;
+  flex-direction: column;
+  background: var(--window-bg);
+  position: relative;
+}
+.te-area {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  resize: none;
+  border: 0;
+  padding: 14px 18px;
+  background: var(--window-bg);
+  color: var(--text);
+  font-family: 'Helvetica Neue', var(--font-ui);
+  line-height: 1.45;
+  tab-size: 4;
+  user-select: text;
+}
+.te-area.mono {
+  font-family: var(--font-mono);
+  line-height: 1.5;
+}
+.te-find {
+  flex: none;
+  display: flex;
+  gap: 6px;
+  padding: 6px 8px;
+  background: var(--window-bg-2);
+  border-bottom: 0.5px solid var(--separator);
+}
+.te-find .field {
+  flex: 1;
+}
