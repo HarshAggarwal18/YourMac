@@ -146,11 +146,16 @@ export function eventPoint(e: { clientX: number; clientY: number; target?: Event
   return toScreen(win, e.clientX, e.clientY);
 }
 
+/** The surface that has keyboard focus (shell mode: among all surfaces). */
+export function focusedSurface(): Surface | null {
+  if (!isShellMode) return classicSurface;
+  for (const s of live) if (s.win.document.hasFocus()) return s;
+  return null;
+}
+
 /** The DOM window that has keyboard focus (shell mode: among all surfaces). */
 export function focusedWindow(): Window | null {
-  if (!isShellMode) return window;
-  for (const s of live) if (s.win.document.hasFocus()) return s.win;
-  return null;
+  return focusedSurface()?.win ?? null;
 }
 
 /** The element with keyboard focus in whichever surface has focus. */
