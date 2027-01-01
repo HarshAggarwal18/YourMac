@@ -137,7 +137,7 @@ const logTail = [];
 function logLine(line) {
   fs.appendFileSync(logFile, `${line}\n`);
   logTail.push(line);
-  if (logTail.length > 40) logTail.shift();
+  if (logTail.length > 200) logTail.shift();
 }
 
 /** Starts the Vite dev server unless one is already answering. It lives as long as this test. */
@@ -164,7 +164,7 @@ async function launch() {
     // Linux CI containers run as root, where Chromium needs --no-sandbox.
     args: IS_WIN ? ['.'] : ['.', '--no-sandbox'],
     cwd: ROOT,
-    env: { ...process.env, YOURMAC_SHELL: '1', YOURMAC_DEV_URL: DEV_URL },
+    env: { ...process.env, YOURMAC_SHELL: '1', YOURMAC_DEV_URL: DEV_URL, YOURMAC_DEBUG_INPUT: '1' },
     timeout: 90000,
   });
   const proc = app.process();
@@ -309,6 +309,9 @@ function mustHaveDrawn(what, share) {
   if (share !== null && share < 0.015) throw new Error(`${what} reported open, but only ${(share * 100).toFixed(1)}% of the screen changed: it was not drawn`);
 }
 
+/** The last keys Chromium received for bars and overlays (YOURMAC_DEBUG_INPUT). */
+const keysSeen = (n = 8) => logTail.filter((l) => l.includes('[input]')).slice(-n);
+
 /** Every surface window as Electron sees it, and whether Windows has it in the always-on-top band. */
 async function surfaceStates() {
   const electron = await app.evaluate(({ BrowserWindow }) =>
@@ -379,7 +382,7 @@ async function overlayDiag(label) {
     })
     .catch((e) => ({ error: e.message }));
   if (shot && shot.jpeg) emit({ screenshot: `${label}-overlay-page`, jpeg: shot.jpeg });
-  return { page, capture: shot ? (shot.jpeg ? 'sent as a screenshot' : shot) : 'no overlay window', surfaces: await surfaceStates() };
+  return { page, keysSeen: keysSeen(), capture: shot ? (shot.jpeg ? 'sent as a screenshot' : shot) : 'no overlay window', surfaces: await surfaceStates() };
 }
 
 /** The BrowserWindow of a YourMac window (frame name win:<id>), seen from the main process. */
@@ -664,7 +667,12 @@ async function main() {
     const fg = await input.cmd('fg');
     await screenshot('06-launchpad');
     await input.chord('esc');
-    await until('Launchpad to close', () => store(`d.system.getState().overlay === null`), 4000);
+    const closed = await until('Launchpad to close', () => store(`d.system.getState().overlay === null`), 4000).catch((e) => e);
+    if (closed instanceof Error) {
+      const diag = await overlayDiag('06');
+      await store(`d.system.getState().setOverlay(null)`).catch(() => undefined);
+      throw new Error(`${closed.message}; screen changed ${drawn}; ${JSON.stringify(diag)}`);
+    }
     const start = seen.filter((c) => /StartMenuExperienceHost|Windows\.UI\.Core\.CoreWindow|SearchHost/i.test(c));
     if (start.length) throw new Error(`the Start menu showed (${start.join(', ')}); foreground classes seen: ${seen.join(', ')}`);
     mustHaveDrawn('Launchpad', drawn);
