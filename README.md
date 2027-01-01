@@ -2,7 +2,9 @@
 
 A Mac-style desktop environment that runs full screen on a Windows PC, or in any modern browser.
 
-It isn't a Windows theme. YourMac draws the whole desktop itself and has its own window manager, Dock, menu bar, Spotlight, Mission Control and apps. On Windows it runs as a full-screen app, so you work inside it rather than on top of the Windows shell. It works with your real files, opens your installed Windows programs and uses PowerShell for the Terminal.
+It isn't a Windows theme. YourMac draws the whole desktop itself and has its own window manager, Dock, menu bar, Spotlight, Mission Control and apps. It works with your real files, opens your installed Windows programs and uses PowerShell for the Terminal.
+
+On Windows it can be your whole desktop (**shell mode**, new and still being tested): the taskbar goes away, the menu bar and Dock sit on every screen and reserve their space, each YourMac app gets its own window, and your Windows programs show up in the Dock, the app switcher and Mission Control. Alt+Tab, the Windows key and the other shortcuts work whichever program is in front. See [docs/shell-mode.md](docs/shell-mode.md). Without it, YourMac runs as one full-screen app.
 
 > **Not affiliated with Apple Inc.** YourMac contains no Apple code, artwork, fonts, sounds or wallpapers. Every icon and wallpaper here was made for this project. See [Name and trademarks](#name-and-trademarks).
 
@@ -26,9 +28,9 @@ YourMac takes the other path. It's a complete desktop written in React and TypeS
 
 ### Trade-offs
 
-- Windows programs you open from YourMac still appear in their own Windows-style windows above YourMac. YourMac can launch them, but it can't redraw or manage them.
+- Windows programs keep their own Windows-style title bars. In shell mode YourMac tracks them (Dock icon and running dot, the app switcher, Mission Control previews, Hide and Quit), but it can't redraw them.
 - Electron adds about 100 MB to the download and a few hundred MB of memory. In return you get one shared codebase with the web demo and a mature, sandboxed browser engine.
-- Some keys belong to Windows and can't be captured by any app: Ctrl+Alt+Del, the Windows key and Alt+Tab.
+- Some keys belong to Windows and no app can take them: Ctrl+Alt+Del and Win+L. Shell mode takes Alt+Tab and the Windows key; the one-window mode can't.
 
 ## Features
 
@@ -87,7 +89,9 @@ Get the latest version from the [Releases page](https://github.com/HarshAggarwal
 | `YourMac-<version>-x86_64.AppImage` | Linux (x64): `chmod +x`, then run it |
 | `YourMac-<version>-web.zip` | The browser version: serve the folder with any static web server |
 
-The Windows files aren't code-signed, so SmartScreen will warn the first time. Choose **More info › Run anyway**. Each release also has `SHA256SUMS.txt` with the files' checksums.
+The installer sets YourMac up for your account only, in `%LOCALAPPDATA%\Programs\YourMac`, without asking for administrator rights.
+
+The Windows files aren't code-signed, so SmartScreen will warn the first time. Choose **More info › Run anyway**. [docs/code-signing.md](docs/code-signing.md) lists the ways to get them signed. Each release also has `SHA256SUMS.txt` with the files' checksums.
 
 ## Run it
 
@@ -110,7 +114,9 @@ npm run desktop:dev    # use the dev server (run `npm run dev` first) in a resiz
 npm run dist:win       # build an installer and a zip in release/ (run on Windows)
 ```
 
-Start with `--kiosk` to stop other windows from coming in front. CI builds the Windows installer for every push to `main` and every pull request. Publishing a GitHub release builds all the downloads and attaches them to it.
+The first time the Windows app starts, it offers shell mode; nothing changes unless you accept. [docs/shell-mode.md](docs/shell-mode.md) explains what it changes and the ways back to plain Windows, including the emergency exit **Ctrl+Alt+Shift+Backspace**. Start with `--classic` to skip shell mode for one run, or with `--kiosk` to keep other windows from coming in front of the one-window mode.
+
+CI builds the Windows installer for every push to `main` and every pull request, and runs the shell-mode tests on a Windows machine. Publishing a GitHub release builds all the downloads and attaches them to it.
 
 The installer isn't code-signed, so Windows SmartScreen will warn the first time you run it.
 
@@ -145,9 +151,11 @@ YourMac writes shortcuts the Mac way and maps them to a PC keyboard: ⌘ → Ctr
 
 On Windows with a Chinese, Japanese or Korean input method, Ctrl+Space may switch the input method before YourMac sees it.
 
+In shell mode another set of shortcuts works whichever program is in front, such as Alt+Tab, Alt+Space for Spotlight and a tap of the Windows key for Launchpad. They're listed in [docs/shell-mode.md](docs/shell-mode.md#shortcuts-that-work-everywhere) and in System Settings › Keyboard.
+
 ## Limitations
 
-- **Windows build status:** the Electron shell has been run and tested on Linux (files, Terminal, processes, file streaming). It hasn't yet been run on a real Windows machine. The Windows-only parts haven't been exercised: Start Menu scanning, PowerShell, the Recycle Bin, WMI brightness and drive letters. Reports and fixes are very welcome.
+- **Windows build status:** shell mode is tested on every push on GitHub's Windows machines (one screen, no graphics card); [docs/shell-mode.md](docs/shell-mode.md#what-has-been-tested) lists what passes there and what hasn't been tested: real PCs with a graphics card, several screens, Windows 10/11 desktops, sign-in start and a clean install. The rest of the Electron app has been tested on Linux. Start Menu scanning, PowerShell, the Recycle Bin, WMI brightness and drive letters haven't been exercised on Windows. Reports and fixes are very welcome.
 - **Browser app, web build:** most sites refuse to load inside an iframe, so in the browser build those sites show a hint and an "Open outside" button. The desktop build uses a real embedded browser and doesn't have this limit.
 - **Screenshots** capture YourMac itself, not other Windows programs on top of it.
 - **Brightness** controls the built-in panel of laptops through WMI. External monitors are dimmed with an overlay instead.
@@ -164,8 +172,9 @@ src/
   shell/      menu bar, Dock, windows, desktop, overlays (Spotlight, Mission Control, …)
   apps/       one folder per app, each loaded on demand
   icons/      original app icons drawn as SVG
-electron/     main process, preload bridge and path mapping for the desktop app
-tests/        unit tests (Vitest) and end-to-end tests (Playwright)
+electron/     main process, preload bridge, path mapping and shell mode (desktop.cjs) for the desktop app
+native/helper the Windows helper (Rust): window tracking, global shortcuts, taskbar and reserved space, watchdog
+tests/        unit tests (Vitest), end-to-end tests (Playwright) and the Windows shell-mode test (tests/windows)
 tools/        generators for the original wallpapers
 legacy/       the earlier Blood-language prototype, kept for reference
 ```
