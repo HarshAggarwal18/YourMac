@@ -36,8 +36,77 @@ export interface Metrics {
   processes: { name: string; pid: number; cpu: number; memory: number; threads?: number }[];
 }
 
+export interface Bounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface DisplayInfo {
+  id: string;
+  /** Device-independent pixels, in the same coordinate space as window.screenX. */
+  bounds: Bounds;
+  /** The part of the display apps may use, after YourMac's menu bar and Dock are reserved. */
+  workArea: Bounds;
+  scaleFactor: number;
+  primary: boolean;
+  label: string;
+}
+
+/** A top-level window of another Windows app, as the native helper reports it. */
+export interface ExternalWindowInfo {
+  hwnd: number;
+  pid: number;
+  title: string;
+  exe: string;
+  className: string;
+  aumid: string | null;
+  minimized: boolean;
+  maximized: boolean;
+  /** Physical pixels. */
+  rect: { x: number; y: number; w: number; h: number };
+}
+
+export type SurfaceMode = 'hidden' | 'passthrough' | 'capture' | 'focus' | 'show';
+
+export type DesktopEvent =
+  | { type: 'focus' | 'blur' | 'closed' | 'close-request'; name: string }
+  | { type: 'bounds'; name: string; bounds: Bounds; maximized: boolean }
+  | { type: 'minimize' | 'restore' | 'maximize' | 'unmaximize' | 'enter-full-screen' | 'leave-full-screen'; name: string; bounds: Bounds }
+  | { type: 'displays'; displays: DisplayInfo[] }
+  | { type: 'helper'; event: string; data: any }
+  | { type: 'helper-restarted' | 'helper-failed' | 'second-instance' };
+
+/** Shell mode (electron/desktop.cjs). Every call rejects in classic mode. */
+export interface DesktopBridge {
+  setMode(mode: 'shell' | 'classic'): Promise<boolean>;
+  seen(): Promise<boolean>;
+  info(): Promise<{ displays: DisplayInfo[]; helper: boolean; menubarHeight: number; dockWindow: number; platform: string }>;
+  prepare(name: string, opts: Record<string, unknown>): Promise<boolean>;
+  surface(name: string, req: { mode?: SurfaceMode; bounds?: Bounds; focusable?: boolean }): Promise<boolean>;
+  window(name: string, action: string, arg?: unknown): Promise<any>;
+  appbar(id: string, spec: { displayId: string; edge: 'top' | 'bottom' | 'left' | 'right'; thickness: number } | null): Promise<Bounds | null>;
+  helper(cmd: string, args?: Record<string, unknown>): Promise<any>;
+  taskbar(hide: boolean, keepAtLogon?: boolean): Promise<{ visible: boolean; autoHide: boolean } | null>;
+  hotkeys(config: { enabled: boolean; hotkeys?: Record<string, boolean> } | null): Promise<unknown>;
+  hotkeysReset(): Promise<unknown>;
+  power(action: 'lock' | 'sleep' | 'restart' | 'shutdown' | 'logout'): Promise<unknown>;
+  captureScreen(displayId: string): Promise<string>;
+  cursor(): Promise<{ x: number; y: number }>;
+  autostart(on?: boolean): Promise<boolean>;
+  onEvent(cb: (evt: DesktopEvent) => void): () => void;
+}
+
 export interface NativeBridge {
   platform: 'win32' | 'linux' | 'darwin' | string;
+  /** 'shell' when YourMac is the desktop, 'classic' for one full-screen window. */
+  mode?: 'shell' | 'classic';
+  /** Whether this build can run shell mode (Windows with the native helper). */
+  shellAvailable?: boolean;
+  /** Whether the person has already seen the shell-mode explanation. */
+  shellSeen?: boolean;
+  desktop?: DesktopBridge;
   fs: {
     dirs(): Promise<SpecialDirs>;
     list(path: string): Promise<FsEntry[]>;
@@ -93,3 +162,5 @@ declare global {
 
 export const native: NativeBridge | null = typeof window !== 'undefined' ? (window.yourmac ?? null) : null;
 export const isDesktopApp = native !== null;
+/** YourMac is the Windows desktop: every window is a real native window. */
+export const isShellMode = native?.mode === 'shell' && !!native.desktop;

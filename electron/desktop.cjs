@@ -1,0 +1,472 @@
+'use strict';
+/**
+ * Shell mode: YourMac as the Windows desktop instead of one full-screen window.
+ *
+ * One hidden "host" page runs the whole React app. It opens every other window
+ * with window.open('about:blank', name) and draws into it, so all windows share
+ * one JavaScript state:
+ *
+ *   surface:desktop:<display>   wallpaper and desktop icons, just above Windows' desktop
+ *   surface:menubar:<display>   the menu bar, always on top, space reserved with an AppBar
+ *   surface:dock:<display>      the Dock, always on top, space reserved with an AppBar
+ *   surface:overlay:<display>   Spotlight, Launchpad, Mission Control, menus, alerts
+ *   win:<id>                    one native window per YourMac app window
+ *
+ * This module decides how each of those windows is created, relays their
+ * events to the host page, and talks to the native helper for everything
+ * Electron cannot do (other apps' windows, AppBars, taskbar, global keys).
+ */
+const { BrowserWindow, screen, desktopCapturer, app, shell } = require('electron');
+
+const MENUBAR_H = 24;
+const DOCK_WINDOW = 220; // tall enough for magnified icons, labels and stacks
+
+function hwndOf(win) {
+  const buf = win.getNativeWindowHandle();
+  return buf.length >= 8 ? Number(buf.readBigInt64LE(0)) : buf.readInt32LE(0);
+}
+
+function displayList() {
+  const primary = screen.getPrimaryDisplay().id;
+  return screen.getAllDisplays().map((d) => ({
+    id: String(d.id),
+    bounds: d.bounds,
+    workArea: d.workArea,
+    scaleFactor: d.scaleFactor,
+    primary: d.id === primary,
+    label: d.label || '',
+  }));
+}
+
+function displayById(id) {
+  return screen.getAllDisplays().find((d) => String(d.id) === String(id)) || screen.getPrimaryDisplay();
+}
+
+function createDesktop({ handle, appUrl, preload, helper, devTools, log }) {
+  let host = null;
+  const windows = new Map(); // frame name -> BrowserWindow
+  const prepared = new Map(); // frame name -> options from the host page
+  const closing = new Set();
+  const desired = { appbars: new Map(), taskbar: null, hotkeys: null };
+  let helperOk = false;
+
+  const emit = (evt) => {
+    if (host && !host.isDestroyed()) host.webContents.send('desktop:event', evt);
+  };
+
+  const childPrefs = () => ({
+    preload,
+    contextIsolation: true,
+    sandbox: true,
+    nodeIntegration: false,
+    webviewTag: true,
+    spellcheck: false,
+    backgroundThrottling: false,
+    devTools,
+  });
+
+  function surfaceOptions(kind, displayId, opts) {
+    const d = displayById(displayId);
+    const b = d.bounds;
+    const common = {
+      frame: false,
+      show: false,
+      skipTaskbar: true,
+      resizable: false,
+      movable: false,
+      minimizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      hasShadow: false,
+      thickFrame: false,
+      title: `YourMac ${kind}`,
+      webPreferences: childPrefs(),
+    };
+    switch (kind) {
+      case 'desktop':
+        return { ...common, ...b, focusable: false, backgroundColor: '#000000' };
+      case 'menubar':
+        return { ...common, x: b.x, y: b.y, width: b.width, height: MENUBAR_H, focusable: false, alwaysOnTop: true, transparent: true, backgroundColor: '#00000000' };
+      case 'dock':
+        return { ...common, ...(opts.bounds || { x: b.x, y: b.y + b.height - DOCK_WINDOW, width: b.width, height: DOCK_WINDOW }), focusable: false, alwaysOnTop: true, transparent: true, backgroundColor: '#00000000' };
+      case 'overlay':
+        return { ...common, ...b, focusable: true, alwaysOnTop: true, transparent: true, backgroundColor: '#00000000' };
+      default:
+        return null;
+    }
+  }
+
+  function appWindowOptions(o) {
+    const resizable = o.resizable !== false;
+    return {
+      x: Math.round(o.x),
+      y: Math.round(o.y),
+      width: Math.max(80, Math.round(o.w)),
+      height: Math.max(60, Math.round(o.h)),
+      minWidth: Math.round(o.minWidth || 240),
+      minHeight: Math.round(o.minHeight || 160),
+      frame: false,
+      show: false,
+      skipTaskbar: true,
+      resizable,
+      maximizable: resizable,
+      minimizable: true,
+      fullscreenable: resizable,
+      thickFrame: true,
+      roundedCorners: true,
+      title: o.title || 'YourMac',
+      backgroundColor: o.background || '#ffffff',
+      webPreferences: childPrefs(),
+    };
+  }
+
+  function wire(name, child) {
+    windows.set(name, child);
+    const isApp = name.startsWith('win:');
+    child.on('focus', () => emit({ type: 'focus', name }));
+    child.on('blur', () => emit({ type: 'blur', name }));
+    child.on('closed', () => {
+      windows.delete(name);
+      closing.delete(name);
+      emit({ type: 'closed', name });
+    });
+    if (!isApp) return;
+    let t = null;
+    const bounds = () => {
+      if (t) return;
+      t = setTimeout(() => {
+        t = null;
+        if (!child.isDestroyed()) emit({ type: 'bounds', name, bounds: child.getBounds(), maximized: child.isMaximized() });
+      }, 30);
+    };
+    child.on('move', bounds);
+    child.on('resize', bounds);
+    for (const ev of ['minimize', 'restore', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen']) {
+      child.on(ev, () => emit({ type: ev, name, bounds: child.getBounds() }));
+    }
+    child.on('close', (e) => {
+      // Alt+F4 and similar: ask the app first (unsaved changes), like the red button.
+      if (!closing.has(name)) {
+        e.preventDefault();
+        emit({ type: 'close-request', name });
+      }
+    });
+    // The Windows window menu on right-clicking the title bar would break the illusion.
+    child.on('system-context-menu', (e) => e.preventDefault());
+  }
+
+  function openHandler({ url, frameName }) {
+    if (url !== 'about:blank') {
+      if (/^https?:/.test(url)) void shell.openExternal(url);
+      return { action: 'deny' };
+    }
+    const opts = prepared.get(frameName);
+    prepared.delete(frameName);
+    if (!opts) return { action: 'deny' };
+    let options = null;
+    const m = /^surface:(desktop|menubar|dock|overlay):(.+)$/.exec(frameName);
+    if (m) options = surfaceOptions(m[1], m[2], opts);
+    else if (/^win:[\w-]+$/.test(frameName)) options = appWindowOptions(opts);
+    if (!options) return { action: 'deny' };
+    return { action: 'allow', outlivesOpener: false, overrideBrowserWindowOptions: options };
+  }
+
+  async function placeDesktop(child) {
+    if (!helperOk || child.isDestroyed()) return;
+    try {
+      await helper.call('window.placeAboveDesktop', { hwnd: hwndOf(child) });
+    } catch (err) {
+      log(`placeAboveDesktop: ${err.message}`);
+    }
+  }
+
+  async function focusNative(child) {
+    if (child.isDestroyed()) return false;
+    if (child.isMinimized()) child.restore();
+    if (!child.isVisible()) child.show();
+    child.focus();
+    if (helperOk && !child.isFocused()) {
+      // Windows' foreground lock: only the helper's input trick gets past it.
+      try {
+        const r = await helper.call('window.focus', { hwnd: hwndOf(child) });
+        return !!r.foreground;
+      } catch {
+        return false;
+      }
+    }
+    return child.isFocused();
+  }
+
+  async function capture(child, max = 480) {
+    const img = await child.webContents.capturePage();
+    const size = img.getSize();
+    const scale = Math.min(1, max / Math.max(size.width, size.height, 1));
+    return (scale < 1 ? img.resize({ width: Math.round(size.width * scale), quality: 'good' }) : img).toDataURL();
+  }
+
+  // ------------------------------------------------------------ AppBars
+
+  async function applyAppBar(id, spec) {
+    if (!helperOk) return null;
+    const d = displayById(spec.displayId);
+    const phys = screen.dipToScreenRect(null, d.bounds);
+    const res = await helper.call('appbar.set', {
+      id,
+      edge: spec.edge,
+      x: phys.x + Math.round(phys.width / 2),
+      y: phys.y + Math.round(phys.height / 2),
+      thickness: Math.max(1, Math.round(spec.thickness * d.scaleFactor)),
+    });
+    const r = res.rect;
+    return screen.screenToDipRect(null, { x: r.x, y: r.y, width: r.w, height: r.h });
+  }
+
+  async function reapply() {
+    for (const [id, spec] of desired.appbars) await applyAppBar(id, spec).catch((e) => log(`appbar ${id}: ${e.message}`));
+    if (desired.taskbar) await helper.call('taskbar.hide', desired.taskbar).catch((e) => log(`taskbar: ${e.message}`));
+    if (desired.hotkeys) await helper.call('hotkeys.set', desired.hotkeys).catch((e) => log(`hotkeys: ${e.message}`));
+    for (const [name, child] of windows) if (name.startsWith('surface:desktop:')) void placeDesktop(child);
+  }
+
+  // ------------------------------------------------------------ helper
+
+  async function startHelper() {
+    if (!helper) return false;
+    helper.on('log', log);
+    helper.on('event', (event, data) => {
+      if (event === 'emergency') {
+        // The helper has already restored Windows. Leave at once.
+        setTimeout(() => app.exit(0), 50);
+        return;
+      }
+      emit({ type: 'helper', event, data });
+    });
+    helper.on('restarted', () => {
+      helperOk = true;
+      void reapply().then(() => emit({ type: 'helper-restarted' }));
+    });
+    helper.on('failed', () => {
+      helperOk = false;
+      emit({ type: 'helper-failed' });
+    });
+    try {
+      const hello = await helper.start();
+      helperOk = true;
+      if (hello.recovered) emit({ type: 'helper', event: 'recovered', data: {} });
+      return true;
+    } catch (err) {
+      log(`helper did not start: ${err.message}`);
+      return false;
+    }
+  }
+
+  // ------------------------------------------------------------ IPC
+
+  const get = (name) => {
+    const w = windows.get(String(name));
+    if (!w || w.isDestroyed()) throw new Error(`no window ${name}`);
+    return w;
+  };
+
+  handle('desktop:info', () => ({ displays: displayList(), helper: helperOk, menubarHeight: MENUBAR_H, dockWindow: DOCK_WINDOW, platform: process.platform }));
+
+  handle('desktop:prepare', (_e, name, opts) => {
+    if (typeof name !== 'string' || !/^(surface:(desktop|menubar|dock|overlay):[\w.-]+|win:[\w-]+)$/.test(name)) throw new Error('bad window name');
+    prepared.set(name, opts && typeof opts === 'object' ? opts : {});
+    return true;
+  });
+
+  handle('desktop:surface', async (_e, name, req = {}) => {
+    const w = get(name);
+    if (req.bounds) w.setBounds(req.bounds);
+    switch (req.mode) {
+      case 'hidden':
+        w.setIgnoreMouseEvents(true);
+        w.hide();
+        break;
+      case 'passthrough':
+        w.setIgnoreMouseEvents(true, { forward: true });
+        if (!w.isVisible()) w.showInactive();
+        if (w.isAlwaysOnTop()) w.moveTop();
+        break;
+      case 'capture':
+        w.setIgnoreMouseEvents(false);
+        if (!w.isVisible()) w.showInactive();
+        if (w.isAlwaysOnTop()) w.moveTop();
+        break;
+      case 'focus':
+        w.setIgnoreMouseEvents(false);
+        w.moveTop();
+        await focusNative(w);
+        break;
+      case 'show':
+        if (!w.isVisible()) w.showInactive();
+        if (name.startsWith('surface:desktop:')) await placeDesktop(w);
+        break;
+      default:
+        break;
+    }
+    if (typeof req.focusable === 'boolean') w.setFocusable(req.focusable);
+    return true;
+  });
+
+  handle('desktop:window', async (_e, name, action, arg) => {
+    const w = get(name);
+    switch (action) {
+      case 'show':
+        w.show();
+        return focusNative(w);
+      case 'showInactive':
+        w.showInactive();
+        return true;
+      case 'focus':
+        return focusNative(w);
+      case 'minimize':
+        w.minimize();
+        return true;
+      case 'restore':
+        if (w.isMinimized()) w.restore();
+        else if (!w.isVisible()) w.show();
+        return true;
+      case 'hide':
+        w.hide();
+        return true;
+      case 'maximize':
+        if (w.isMaximized()) w.unmaximize();
+        else w.maximize();
+        return w.isMaximized();
+      case 'fullscreen':
+        w.setFullScreen(!!arg);
+        return true;
+      case 'setBounds':
+        if (arg && typeof arg === 'object') w.setBounds({ x: Math.round(arg.x), y: Math.round(arg.y), width: Math.round(arg.w), height: Math.round(arg.h) }, false);
+        return true;
+      case 'setTitle':
+        w.setTitle(String(arg || 'YourMac'));
+        return true;
+      case 'setBackground':
+        w.setBackgroundColor(String(arg || '#ffffff'));
+        return true;
+      case 'setResizable':
+        w.setResizable(!!arg);
+        return true;
+      case 'capture':
+        return capture(w, Number(arg) || 480);
+      case 'close':
+        closing.add(name);
+        w.close();
+        return true;
+      case 'bounds':
+        return w.getBounds();
+      default:
+        throw new Error(`unknown action ${action}`);
+    }
+  });
+
+  handle('desktop:appbar', async (_e, id, spec) => {
+    if (!spec) {
+      desired.appbars.delete(id);
+      if (helperOk) await helper.call('appbar.remove', { id });
+      return null;
+    }
+    desired.appbars.set(id, spec);
+    return applyAppBar(id, spec);
+  });
+
+  // Other apps' windows, through the helper.
+  const EXTERNAL = new Set(['windows.list', 'window.focus', 'window.minimize', 'window.restore', 'window.zoom', 'window.close', 'window.hide', 'window.snapshot', 'window.setBounds', 'window.info', 'windows.minimizeAll', 'processes.list', 'system.counters', 'displays.list', 'taskbar.status']);
+  handle('desktop:helper', async (_e, cmd, args) => {
+    if (!EXTERNAL.has(cmd)) throw new Error(`not allowed: ${cmd}`);
+    if (!helperOk) throw new Error('The Windows helper is not running.');
+    return helper.call(cmd, args || {}, cmd === 'window.snapshot' || cmd === 'processes.list' ? 8000 : 4000);
+  });
+
+  handle('desktop:taskbar', async (_e, hide, keepAtLogon) => {
+    if (!helperOk) return null;
+    desired.taskbar = hide ? { keepAtLogon: !!keepAtLogon } : null;
+    return helper.call(hide ? 'taskbar.hide' : 'taskbar.show', hide ? desired.taskbar : {});
+  });
+
+  handle('desktop:hotkeys', async (_e, config) => {
+    if (!helperOk) return null;
+    desired.hotkeys = config && typeof config === 'object' ? { enabled: !!config.enabled, hotkeys: config.hotkeys || {} } : null;
+    return helper.call('hotkeys.set', desired.hotkeys || { enabled: false });
+  });
+
+  handle('desktop:hotkeysReset', () => (helperOk ? helper.call('hotkeys.reset') : null));
+
+  handle('desktop:power', async (_e, action) => {
+    if (!['lock', 'sleep', 'restart', 'shutdown', 'logout'].includes(action)) throw new Error('unknown power action');
+    if (!helperOk) throw new Error('The Windows helper is not running.');
+    return helper.call('power', { action });
+  });
+
+  handle('desktop:captureScreen', async (_e, displayId) => {
+    const d = displayById(displayId);
+    const size = { width: Math.round(d.bounds.width * d.scaleFactor), height: Math.round(d.bounds.height * d.scaleFactor) };
+    const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: size });
+    const src = sources.find((s) => s.display_id === String(d.id)) || sources[0];
+    if (!src) throw new Error('No screen to capture.');
+    return src.thumbnail.toDataURL();
+  });
+
+  handle('desktop:cursor', () => screen.getCursorScreenPoint());
+
+  handle('desktop:autostart', (_e, on) => {
+    if (typeof on === 'boolean' && app.isPackaged) app.setLoginItemSettings({ openAtLogin: on, path: process.execPath, args: ['--shell'] });
+    return app.isPackaged ? app.getLoginItemSettings({ path: process.execPath, args: ['--shell'] }).openAtLogin : false;
+  });
+
+  // ------------------------------------------------------------ lifecycle
+
+  let displayTimer = null;
+  const onDisplays = () => {
+    clearTimeout(displayTimer);
+    displayTimer = setTimeout(() => emit({ type: 'displays', displays: displayList() }), 150);
+  };
+
+  async function start() {
+    await startHelper();
+    host = new BrowserWindow({
+      show: false,
+      width: 480,
+      height: 320,
+      skipTaskbar: true,
+      frame: false,
+      title: 'YourMac',
+      webPreferences: { ...childPrefs() },
+    });
+    host.webContents.setWindowOpenHandler(openHandler);
+    host.webContents.on('did-create-window', (child, details) => wire(details.frameName, child));
+    host.webContents.on('render-process-gone', (_e, details) => {
+      log(`renderer gone: ${details.reason}`);
+      // Without the host page nothing works: restore Windows and leave.
+      void (helper && helperOk ? helper.stop() : Promise.resolve()).finally(() => app.exit(1));
+    });
+    host.on('closed', () => {
+      host = null;
+      app.quit();
+    });
+    screen.on('display-added', onDisplays);
+    screen.on('display-removed', onDisplays);
+    screen.on('display-metrics-changed', onDisplays);
+    await host.loadURL(appUrl);
+    return host;
+  }
+
+  async function stop() {
+    if (helper && helperOk) await helper.stop();
+    helperOk = false;
+  }
+
+  return {
+    start,
+    stop,
+    get host() {
+      return host;
+    },
+    emit,
+  };
+}
+
+module.exports = { createDesktop, MENUBAR_H, DOCK_WINDOW };

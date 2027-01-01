@@ -21,6 +21,8 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { Readable } = require('node:stream');
 const { createPathMap } = require('./paths.cjs');
+const { Helper, helperPath } = require('./helper.cjs');
+const { createDesktop } = require('./desktop.cjs');
 
 const IS_WIN = process.platform === 'win32';
 const DEV_URL = process.env.YOURMAC_DEV_URL || '';
@@ -138,8 +140,29 @@ function handle(channel, fn) {
   });
 }
 
+// ---------------------------------------------------------------- mode
+
+// Shell mode makes YourMac the desktop (see electron/desktop.cjs). It needs the
+// native helper, is off until the person agrees to it, and --classic always
+// forces the single full-screen window.
+const HELPER_EXE = helperPath(app);
+const SHELL_PREF = path.join(app.getPath('userData'), 'shell.json');
+function shellPref() {
+  try {
+    return JSON.parse(fs.readFileSync(SHELL_PREF, 'utf8')) || {};
+  } catch {
+    return {};
+  }
+}
+const SHELL_AVAILABLE = IS_WIN ? !!HELPER_EXE : process.env.YOURMAC_SHELL === '1';
+const MODE =
+  !process.argv.includes('--classic') && SHELL_AVAILABLE && (shellPref().enabled === true || process.env.YOURMAC_SHELL === '1') ? 'shell' : 'classic';
+let desktop = null;
+
 ipcMain.on('yourmac:config', (event) => {
-  event.returnValue = trustedSender(event) ? { platform: process.platform } : null;
+  event.returnValue = trustedSender(event)
+    ? { platform: process.platform, mode: MODE, shellAvailable: SHELL_AVAILABLE, shellSeen: !!shellPref().seen }
+    : null;
 });
 ipcMain.on('fs:toMac', (event, host) => {
   try {
@@ -647,8 +670,28 @@ let win = null;
 
 handle('window:quit', () => app.quit());
 handle('window:capture', async () => (await win.webContents.capturePage()).toDataURL());
-handle('window:setKiosk', (_e, on) => win.setKiosk(!!on));
-handle('window:paste', (event) => event.sender.paste());
+handle('window:setKiosk', (_e, on) => win && win.setKiosk(!!on));
+// Pastes into the focused window, which in shell mode is not the host page.
+handle('window:paste', (event) => (BrowserWindow.getFocusedWindow() || { webContents: event.sender }).webContents.paste());
+
+/** Turn shell mode on or off. Takes effect after YourMac restarts itself. */
+handle('desktop:setMode', (_e, mode) => {
+  const enabled = mode === 'shell';
+  fs.mkdirSync(path.dirname(SHELL_PREF), { recursive: true });
+  fs.writeFileSync(SHELL_PREF, JSON.stringify({ enabled, seen: true }));
+  if (enabled === (MODE === 'shell')) return false;
+  if (enabled && !SHELL_AVAILABLE) throw new Error('Shell mode needs the Windows helper, which is missing from this build.');
+  setTimeout(() => {
+    app.relaunch({ args: process.argv.slice(1).filter((a) => a !== '--classic' && a !== '--shell') });
+    app.quit();
+  }, 200);
+  return true;
+});
+handle('desktop:seen', () => {
+  fs.mkdirSync(path.dirname(SHELL_PREF), { recursive: true });
+  fs.writeFileSync(SHELL_PREF, JSON.stringify({ ...shellPref(), seen: true }));
+  return true;
+});
 
 // ---------------------------------------------------------------- protocols
 
@@ -830,11 +873,26 @@ function createWindow() {
   });
 }
 
+function startDesktop() {
+  desktop = createDesktop({
+    handle,
+    appUrl: DEV_URL || `${APP_ORIGIN}/index.html`,
+    preload: path.join(__dirname, 'preload.cjs'),
+    helper: HELPER_EXE ? new Helper(HELPER_EXE) : null,
+    devTools: !app.isPackaged,
+    log: (m) => console.log(`[desktop] ${m}`),
+  });
+  void desktop.start().then((host) => {
+    if (process.env.YOURMAC_DEVTOOLS === '1') host.webContents.openDevTools({ mode: 'detach' });
+  });
+}
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on('second-instance', () => {
-    if (win) {
+    if (desktop) desktop.emit({ type: 'second-instance' });
+    else if (win) {
       if (win.isMinimized()) win.restore();
       win.focus();
     }
@@ -844,7 +902,16 @@ if (!app.requestSingleInstanceLock()) {
     nativeTheme.themeSource = 'system';
     registerProtocols();
     setPermissions();
-    createWindow();
+    if (MODE === 'shell') startDesktop();
+    else createWindow();
+  });
+  // Restore the taskbar and screen space before leaving, whatever the reason.
+  let restored = false;
+  app.on('before-quit', (e) => {
+    if (!desktop || restored) return;
+    e.preventDefault();
+    restored = true;
+    void desktop.stop().finally(() => app.quit());
   });
   app.on('window-all-closed', () => app.quit());
 }

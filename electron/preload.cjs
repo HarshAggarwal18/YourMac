@@ -19,9 +19,18 @@ const call =
 
 const fileUrl = (p) => `yourmac-file://local${String(p).split('/').map(encodeURIComponent).join('/')}`;
 
+const onDesktopEvent = (cb) => {
+  const listener = (_event, evt) => cb(evt);
+  ipcRenderer.on('desktop:event', listener);
+  return () => ipcRenderer.removeListener('desktop:event', listener);
+};
+
 if (config) {
   contextBridge.exposeInMainWorld('yourmac', {
     platform: config.platform,
+    mode: config.mode,
+    shellAvailable: config.shellAvailable,
+    shellSeen: config.shellSeen,
     fs: {
       dirs: call('fs:dirs'),
       list: call('fs:list'),
@@ -74,6 +83,25 @@ if (config) {
       capture: call('window:capture'),
       setKiosk: call('window:setKiosk'),
       paste: call('window:paste'),
+    },
+    // Shell mode (electron/desktop.cjs). These reject in classic mode.
+    desktop: {
+      setMode: call('desktop:setMode'),
+      seen: call('desktop:seen'),
+      info: call('desktop:info'),
+      prepare: call('desktop:prepare'),
+      surface: call('desktop:surface'),
+      window: call('desktop:window'),
+      appbar: call('desktop:appbar'),
+      helper: call('desktop:helper'),
+      taskbar: call('desktop:taskbar'),
+      hotkeys: call('desktop:hotkeys'),
+      hotkeysReset: call('desktop:hotkeysReset'),
+      power: call('desktop:power'),
+      captureScreen: call('desktop:captureScreen'),
+      cursor: call('desktop:cursor'),
+      autostart: call('desktop:autostart'),
+      onEvent: onDesktopEvent,
     },
   });
 }

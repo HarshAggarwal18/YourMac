@@ -93,7 +93,17 @@ const uid = (prefix: string) => `${prefix}-${(++seq).toString(36)}${Math.random(
 
 export const screenSize = () => ({ w: window.innerWidth, h: window.innerHeight });
 
+/**
+ * In shell mode windows live on real displays, and Windows already keeps the
+ * menu bar and Dock out of each display's work area; the shell sets this.
+ */
+let workAreaProvider: (() => Rect) | null = null;
+export function setWorkAreaProvider(fn: (() => Rect) | null) {
+  workAreaProvider = fn;
+}
+
 export function currentWorkArea(): Rect {
+  if (workAreaProvider) return workAreaProvider();
   const s = settings();
   return workArea(screenSize(), { position: s.dockPosition, size: s.dockSize, autohide: s.dockAutohide });
 }
