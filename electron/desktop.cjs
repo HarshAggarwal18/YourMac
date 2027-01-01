@@ -177,13 +177,30 @@ function createDesktop({ handle, appUrl, preload, helper, devTools, log }) {
       if (ON_TOP.test(name) && child.isVisible()) keepOnTop(child);
     }
   }
+  // Electron's default always-on-top level ("floating") also moves a window
+  // behind the Windows taskbar whenever it is shown or activated
+  // (NativeWindowViews::MoveBehindTaskBarIfNeeded). With the taskbar hidden
+  // that drops our bars out of the always-on-top band, so they use a level
+  // Electron does not tie to the taskbar.
+  const TOP_LEVEL = 'pop-up-menu';
   /** Makes sure Windows still has the window in the always-on-top band. */
   function keepOnTop(child) {
     if (child.isDestroyed()) return;
     // setAlwaysOnTop(true) does nothing if Electron already thinks it is on top,
     // so the flag is cleared first: that always reaches Windows.
     child.setAlwaysOnTop(false);
-    child.setAlwaysOnTop(true);
+    child.setAlwaysOnTop(true, TOP_LEVEL);
+  }
+  /**
+   * Without a GPU, Chromium shows a transparent window as a layered window and
+   * redraws it with every frame. Switching clicks on or off changes the layered
+   * style, which blanks the window until the next frame, and a page that is
+   * not changing draws none. So ask for one. Harmless with a GPU.
+   */
+  function setClickThrough(w, ignore, forward) {
+    if (ignore) w.setIgnoreMouseEvents(true, forward ? { forward: true } : undefined);
+    else w.setIgnoreMouseEvents(false);
+    w.webContents.invalidate();
   }
 
   function keepInPlace(name, child) {
@@ -203,6 +220,11 @@ function createDesktop({ handle, appUrl, preload, helper, devTools, log }) {
       emit({ type: 'closed', name });
     });
     if (!isApp) {
+      if (ON_TOP.test(name)) child.setAlwaysOnTop(true, TOP_LEVEL);
+      if (process.env.YOURMAC_DEBUG_INPUT === '1') {
+        // Test builds: every key Chromium receives for a bar or overlay.
+        child.webContents.on('before-input-event', (_e, i) => log(`[input] ${name} ${i.type} ${i.key}`));
+      }
       keepInPlace(name, child);
       // Chromium can place a new window inside the work area (below our own
       // menu bar's reserved strip) without a move event: put it where it belongs.
@@ -392,17 +414,17 @@ function createDesktop({ handle, appUrl, preload, helper, devTools, log }) {
         w.hide();
         break;
       case 'passthrough':
-        w.setIgnoreMouseEvents(true, { forward: true });
+        setClickThrough(w, true, true);
         if (!w.isVisible()) w.showInactive();
         if (w.isAlwaysOnTop()) w.moveTop();
         break;
       case 'capture':
-        w.setIgnoreMouseEvents(false);
+        setClickThrough(w, false);
         if (!w.isVisible()) w.showInactive();
         if (w.isAlwaysOnTop()) w.moveTop();
         break;
       case 'focus':
-        w.setIgnoreMouseEvents(false);
+        setClickThrough(w, false);
         w.moveTop();
         await focusNative(w);
         break;
