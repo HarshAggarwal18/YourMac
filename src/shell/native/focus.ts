@@ -8,7 +8,6 @@
  */
 import { native } from '../../system/native';
 import { useSystem, type SystemState } from '../../system/store';
-import { focusedSurface } from '../../system/surface';
 import { focusWindow, minimizeWindow, useExternal } from './external';
 import { anyWindowActive, focusNative } from './windows';
 
@@ -27,18 +26,21 @@ function remember() {
   before = { windowId: useSystem.getState().focusedId, external: useExternal.getState().front };
 }
 
+/** The YourMac window (frame name) that Windows activated last, from Electron's focus events. */
+let lastActivated: string | null = null;
+
 function handBack() {
   const b = before;
   before = null;
   setTimeout(() => {
     const s = useSystem.getState();
     const ext = useExternal.getState();
-    if (modal(s) || ext.front !== null || anyWindowActive()) return; // something already has focus
-    // Focus in a bar or the desktop is on purpose. Focus left in the overlay
-    // is not: Windows keeps a hidden window active, so without this the keys
-    // would go to the closed overlay.
-    const f = focusedSurface();
-    if (f && f.kind !== 'overlay') return;
+    if (modal(s) || ext.front !== null || anyWindowActive()) return; // something else has focus
+    // Chromium hides a window without activating another, so Windows keeps
+    // the closed overlay active and the keys would go nowhere. Only then is
+    // there something to hand back; a page's own document.hasFocus() can't
+    // tell, as the bars and the desktop never take focus from Windows.
+    if (!lastActivated?.startsWith('surface:overlay:')) return;
     // Back to what was in use when it opened.
     const windowId = b ? b.windowId : s.focusedId;
     const external = b ? b.external : ext.lastFront;
@@ -71,11 +73,18 @@ async function showDesktop(on: boolean) {
 }
 
 export function startFocusKeeper(withHelper: boolean): () => void {
-  return useSystem.subscribe((s, p) => {
+  const offEvents = desktop().onEvent((evt) => {
+    if (evt.type === 'focus') lastActivated = evt.name;
+  });
+  const offStore = useSystem.subscribe((s, p) => {
     if (!modal(p) && modal(s)) remember();
     if (modal(p) && !modal(s)) handBack();
     const wasDesktop = p.overlay === 'desktop';
     const isDesktop = s.overlay === 'desktop';
     if (withHelper && wasDesktop !== isDesktop) void showDesktop(isDesktop);
   });
+  return () => {
+    offEvents();
+    offStore();
+  };
 }
