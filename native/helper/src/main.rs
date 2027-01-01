@@ -2,10 +2,12 @@
 //! yourmac-helper: the native side of YourMac's Windows shell mode.
 //! Run with no arguments (or --serve) to speak the JSON-lines protocol on
 //! stdin/stdout. Other modes: --restore, --selftest, --version, and the one-shot
-//! installed-app subcommands --apps-list, --apps-icons and --apps-launch.
+//! installed-app subcommands --apps-list, --apps-icons, --apps-launch and
+//! --apps-open.
 
 mod apps;
 mod filter;
+mod genie;
 mod keys;
 mod protocol;
 mod state;

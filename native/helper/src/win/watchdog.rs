@@ -1,13 +1,13 @@
 //! Crash safety. A separate watchdog process waits for the helper to exit. If
 //! the helper died without cleaning up (killed from Task Manager, crashed,
 //! power-cut of Electron), the watchdog reads the recovery record and puts the
-//! taskbar and work area back.
+//! taskbar, the work area and Windows' minimize animation back.
 //!
 //! The watchdog is started through a short-lived launcher so it is not a child
 //! of YourMac: ending YourMac's process tree in Task Manager does not take the
 //! watchdog with it.
 
-use super::{appbar, taskbar, util};
+use super::{appbar, genie, taskbar, util};
 use crate::state::{load, save, state_path, ShellState};
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
@@ -99,6 +99,12 @@ pub fn restore_record(mut s: ShellState) -> ShellState {
     }
     if s.taskbar_hidden {
         taskbar::restore(&mut s, false);
+    }
+    if let Some(original) = s.minimize_animation_original {
+        // Keep the record if Windows refuses, so the next attempt can retry.
+        if genie::set_min_animate(original) {
+            s.minimize_animation_original = None;
+        }
     }
     let _ = save(&path(), &s);
     s

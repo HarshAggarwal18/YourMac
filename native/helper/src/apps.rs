@@ -319,6 +319,217 @@ pub fn fit_icon(rgba: &[u8], w: u32, h: u32, size: u32) -> Vec<u8> {
     out
 }
 
+/// The bounding box of an icon's visible pixels, in the PNG's pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct ContentBox {
+    pub x: u32,
+    pub y: u32,
+    pub w: u32,
+    pub h: u32,
+}
+
+/// Alpha at or above this counts as part of the drawing (below it is soft shadow
+/// or antialiasing fringe).
+pub const CONTENT_ALPHA: u8 = 16;
+
+/// The bounding box of the pixels with alpha >= 16 in a w x h straight-alpha RGBA
+/// image, or None when there are none. The renderer uses it to scale icons that
+/// leave a lot of empty margin up to the size of the other Dock icons.
+pub fn content_box(rgba: &[u8], w: u32, h: u32) -> Option<ContentBox> {
+    let (w, h) = (w as usize, h as usize);
+    if w == 0 || h == 0 || rgba.len() < w * h * 4 {
+        return None;
+    }
+    let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0, 0);
+    for y in 0..h {
+        let row = &rgba[y * w * 4..(y + 1) * w * 4];
+        for (x, px) in row.as_chunks::<4>().0.iter().enumerate() {
+            if px[3] >= CONTENT_ALPHA {
+                x0 = x0.min(x);
+                x1 = x1.max(x);
+                y0 = y0.min(y);
+                y1 = y1.max(y);
+            }
+        }
+    }
+    (x0 != usize::MAX).then(|| ContentBox {
+        x: x0 as u32,
+        y: y0 as u32,
+        w: (x1 - x0 + 1) as u32,
+        h: (y1 - y0 + 1) as u32,
+    })
+}
+
+/// True when all four 8 x 8 corner blocks are nearly opaque (mean alpha >= 200):
+/// the icon is drawn on its own square plate, so the renderer should give it
+/// rounded corners instead of showing it as a free-standing shape.
+pub fn opaque_corners(rgba: &[u8], w: u32, h: u32) -> bool {
+    let (w, h) = (w as usize, h as usize);
+    if w == 0 || h == 0 || rgba.len() < w * h * 4 {
+        return false;
+    }
+    let b = 8.min(w).min(h);
+    let mean_alpha = |x0: usize, y0: usize| {
+        let mut sum = 0u32;
+        for y in y0..y0 + b {
+            for x in x0..x0 + b {
+                sum += u32::from(rgba[(y * w + x) * 4 + 3]);
+            }
+        }
+        sum as f64 / (b * b) as f64
+    };
+    [(0, 0), (w - b, 0), (0, h - b), (w - b, h - b)]
+        .iter()
+        .all(|&(x, y)| mean_alpha(x, y) >= 200.0)
+}
+
+// ---- --apps-open ---------------------------------------------------------
+
+/// What `--apps-open` opens the files with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpenTarget<'a> {
+    /// `shell:AppsFolder\<aumid>`: an app from the Apps folder (Store or desktop).
+    App(&'a str),
+    /// The full path of a program.
+    Exe(&'a str),
+}
+
+const APPS_FOLDER_PREFIX: &str = "shell:AppsFolder\\";
+
+/// Whether a path is absolute in the Windows sense: `C:\...`, `C:/...`,
+/// `\\server\share\...` or `\\?\...`. Drive-relative (`C:x`) and
+/// root-relative (`\x`) paths depend on the current directory and are rejected,
+/// as are characters Windows does not allow in paths.
+pub fn is_absolute_windows_path(p: &str) -> bool {
+    if p.len() < 3 || p.len() > 32767 || p.chars().any(char::is_control) {
+        return false;
+    }
+    if p.contains(['"', '<', '>', '|', '*']) {
+        return false;
+    }
+    let b = p.as_bytes();
+    let sep = |c: u8| c == b'\\' || c == b'/';
+    let (rest, drive_ok) = if let Some(rest) = p.strip_prefix("\\\\?\\") {
+        // Extended-length form: \\?\C:\... or \\?\UNC\server\share\...
+        let r = rest.as_bytes();
+        let drive = r.len() >= 3 && r[0].is_ascii_alphabetic() && r[1] == b':' && r[2] == b'\\';
+        let unc = rest.len() > 4 && rest[..4].eq_ignore_ascii_case("UNC\\");
+        (if drive { &rest[2..] } else { rest }, drive || unc)
+    } else if b[0].is_ascii_alphabetic() && b[1] == b':' && sep(b[2]) {
+        (&p[2..], true)
+    } else if sep(b[0]) && sep(b[1]) && !sep(b[2]) {
+        // UNC: \\server\share
+        (&p[2..], true)
+    } else {
+        (p, false)
+    };
+    drive_ok && !rest.contains(['?', ':'])
+}
+
+fn is_exe(p: &str) -> bool {
+    p.len() > 4 && p[p.len() - 4..].eq_ignore_ascii_case(".exe")
+}
+
+pub fn parse_open_target(target: &str) -> Result<OpenTarget<'_>, String> {
+    if target.len() > APPS_FOLDER_PREFIX.len()
+        && target.is_char_boundary(APPS_FOLDER_PREFIX.len())
+        && target[..APPS_FOLDER_PREFIX.len()].eq_ignore_ascii_case(APPS_FOLDER_PREFIX)
+    {
+        let aumid = &target[APPS_FOLDER_PREFIX.len()..];
+        return if valid_aumid(aumid) {
+            Ok(OpenTarget::App(aumid))
+        } else {
+            Err("invalid app id".into())
+        };
+    }
+    if is_absolute_windows_path(target) && is_exe(target) {
+        return Ok(OpenTarget::Exe(target));
+    }
+    Err("the target must be shell:AppsFolder\\<app id> or the full path of an .exe".into())
+}
+
+/// Checks a `--apps-open` request. `exists` tells whether a path exists (the
+/// real file system on Windows, a stub in tests). Every file must be an absolute
+/// path that exists, and there must be at least one.
+pub fn validate_open<'a>(
+    target: &'a str,
+    files: &'a [String],
+    exists: impl Fn(&str) -> bool,
+) -> Result<(OpenTarget<'a>, Vec<&'a str>), String> {
+    let target = parse_open_target(target)?;
+    if let OpenTarget::Exe(exe) = target {
+        if !exists(exe) {
+            return Err(format!("the program {exe} does not exist"));
+        }
+    }
+    if files.is_empty() {
+        return Err("give at least one file to open".into());
+    }
+    if files.len() > 256 {
+        return Err("at most 256 files at a time".into());
+    }
+    let mut out = Vec::with_capacity(files.len());
+    for f in files {
+        if !is_absolute_windows_path(f) {
+            return Err(format!("{f:?} is not an absolute path"));
+        }
+        if !exists(f) {
+            return Err(format!("{f} does not exist"));
+        }
+        out.push(f.as_str());
+    }
+    Ok((target, out))
+}
+
+/// Quotes one argument so CommandLineToArgvW (and the C runtime) read it back
+/// unchanged: backslashes are doubled only where they precede a quote.
+pub fn quote_arg(arg: &str) -> String {
+    let mut out = String::with_capacity(arg.len() + 2);
+    out.push('"');
+    let mut backslashes = 0usize;
+    for c in arg.chars() {
+        match c {
+            '\\' => backslashes += 1,
+            '"' => {
+                out.extend(std::iter::repeat_n('\\', backslashes * 2 + 1));
+                out.push('"');
+                backslashes = 0;
+            }
+            _ => {
+                out.extend(std::iter::repeat_n('\\', backslashes));
+                out.push(c);
+                backslashes = 0;
+            }
+        }
+    }
+    out.extend(std::iter::repeat_n('\\', backslashes * 2));
+    out.push('"');
+    out
+}
+
+/// The files as one command line, each quoted.
+pub fn command_line(files: &[&str]) -> String {
+    files
+        .iter()
+        .map(|f| quote_arg(f))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The folder a program is in, used as its working directory.
+pub fn parent_dir(path: &str) -> Option<&str> {
+    let i = path.rfind(['\\', '/'])?;
+    let dir = &path[..i];
+    // Keep the separator after a drive letter: "C:\" not "C:".
+    if dir.len() == 2 && dir.ends_with(':') {
+        Some(&path[..=i])
+    } else if dir.is_empty() {
+        None
+    } else {
+        Some(dir)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -659,6 +870,236 @@ mod tests {
         // Opaque red beside fully transparent black: half-covered red, not dark red.
         let px = [255, 0, 0, 255, 0, 0, 0, 0];
         assert_eq!(downscale(&px, 2, 1, 1, 1), [255, 0, 0, 128]);
+    }
+
+    fn canvas(w: u32, h: u32) -> Vec<u8> {
+        vec![0u8; (w * h * 4) as usize]
+    }
+
+    fn paint(img: &mut [u8], w: u32, x0: u32, y0: u32, x1: u32, y1: u32, alpha: u8) {
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let i = ((y * w + x) * 4) as usize;
+                img[i..i + 4].copy_from_slice(&[200, 100, 50, alpha]);
+            }
+        }
+    }
+
+    #[test]
+    fn content_box_bounds_the_visible_pixels() {
+        let mut img = canvas(64, 64);
+        assert_eq!(
+            content_box(&img, 64, 64),
+            None,
+            "an empty image has no content"
+        );
+        paint(&mut img, 64, 10, 20, 50, 40, 255);
+        assert_eq!(
+            content_box(&img, 64, 64),
+            Some(ContentBox {
+                x: 10,
+                y: 20,
+                w: 40,
+                h: 20
+            })
+        );
+        // A faint shadow below the threshold does not count; 16 does.
+        paint(&mut img, 64, 0, 60, 64, 64, 15);
+        assert_eq!(content_box(&img, 64, 64).unwrap().h, 20);
+        paint(&mut img, 64, 63, 0, 64, 1, CONTENT_ALPHA);
+        assert_eq!(
+            content_box(&img, 64, 64),
+            Some(ContentBox {
+                x: 10,
+                y: 0,
+                w: 54,
+                h: 40
+            })
+        );
+        let full = vec![255u8; 16 * 16 * 4];
+        assert_eq!(
+            content_box(&full, 16, 16),
+            Some(ContentBox {
+                x: 0,
+                y: 0,
+                w: 16,
+                h: 16
+            })
+        );
+        assert_eq!(
+            content_box(&[0; 8], 64, 64),
+            None,
+            "a short buffer is not read"
+        );
+    }
+
+    #[test]
+    fn content_box_serialises_as_xywh() {
+        let v = serde_json::to_value(ContentBox {
+            x: 1,
+            y: 2,
+            w: 3,
+            h: 4,
+        })
+        .unwrap();
+        assert_eq!(v, serde_json::json!({ "x": 1, "y": 2, "w": 3, "h": 4 }));
+    }
+
+    #[test]
+    fn opaque_corners_detect_a_square_plate() {
+        let mut plate = canvas(64, 64);
+        paint(&mut plate, 64, 0, 0, 64, 64, 255);
+        assert!(opaque_corners(&plate, 64, 64));
+
+        // A free-standing round shape: corners are transparent.
+        let mut round = canvas(64, 64);
+        paint(&mut round, 64, 8, 8, 56, 56, 255);
+        assert!(!opaque_corners(&round, 64, 64));
+
+        // A rounded plate whose corner blocks are only partly covered: 48 of 64
+        // pixels opaque gives a mean of 191, under the 200 threshold.
+        let mut rounded = plate.clone();
+        paint(&mut rounded, 64, 0, 0, 4, 4, 0);
+        assert!(!opaque_corners(&rounded, 64, 64));
+        // Lightly rounded (one transparent pixel per corner): mean 251, still a plate.
+        let mut light = plate.clone();
+        for (x, y) in [(0, 0), (63, 0), (0, 63), (63, 63)] {
+            paint(&mut light, 64, x, y, x + 1, y + 1, 0);
+        }
+        assert!(opaque_corners(&light, 64, 64));
+
+        // One transparent corner is enough to say no.
+        let mut three = plate.clone();
+        paint(&mut three, 64, 56, 56, 64, 64, 0);
+        assert!(!opaque_corners(&three, 64, 64));
+        assert!(!opaque_corners(&[], 0, 0));
+    }
+
+    #[test]
+    fn absolute_windows_paths() {
+        for ok in [
+            r"C:\Users\me\a.txt",
+            "c:/Users/me/a.txt",
+            r"D:\",
+            r"\\server\share\file.docx",
+            r"\\?\C:\very\long\path.txt",
+            r"\\?\UNC\server\share\x.txt",
+            r"C:\dir with spaces\é ü.txt",
+        ] {
+            assert!(is_absolute_windows_path(ok), "{ok}");
+        }
+        for bad in [
+            "a.txt",
+            r"docs\a.txt",
+            r"..\a.txt",
+            r"\rooted\but\no\drive.txt",
+            "C:relative.txt",
+            "",
+            "C:",
+            r"C:\a\b?.txt",
+            r"C:\a\b*.txt",
+            r#"C:\a\"b".txt"#,
+            r"C:\a\b.txt:stream",
+            "C:\\a\nb.txt",
+            r"\\?\relative",
+            r"\\\server",
+        ] {
+            assert!(!is_absolute_windows_path(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn open_targets_are_an_app_id_or_a_program_path() {
+        assert_eq!(
+            parse_open_target(r"shell:AppsFolder\Microsoft.WindowsNotepad_8wekyb3d8bbwe!App"),
+            Ok(OpenTarget::App(
+                "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App"
+            ))
+        );
+        assert_eq!(
+            parse_open_target(
+                r"shell:appsfolder\{6D809377-6AF0-444B-8957-A3773F02200E}\7-Zip\7zFM.exe"
+            ),
+            Ok(OpenTarget::App(
+                r"{6D809377-6AF0-444B-8957-A3773F02200E}\7-Zip\7zFM.exe"
+            ))
+        );
+        assert_eq!(
+            parse_open_target(r"C:\Program Files\Microsoft VS Code\Code.EXE"),
+            Ok(OpenTarget::Exe(
+                r"C:\Program Files\Microsoft VS Code\Code.EXE"
+            ))
+        );
+        for bad in [
+            r"shell:AppsFolder\",
+            r"shell:AppsFolder\..\..\Windows\notepad.exe",
+            "notepad.exe",
+            r"C:\Windows\notepad.txt",
+            r"shell:Desktop\x",
+            "",
+        ] {
+            assert!(parse_open_target(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn open_requests_reject_relative_and_missing_files() {
+        let files = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let exists = |p: &str| !p.contains("missing");
+        let exe = r"C:\Windows\notepad.exe";
+
+        let ok = files(&[r"C:\docs\a.txt", r"\\nas\share\b.txt"]);
+        let (target, list) = validate_open(exe, &ok, exists).unwrap();
+        assert_eq!(target, OpenTarget::Exe(exe));
+        assert_eq!(list, [r"C:\docs\a.txt", r"\\nas\share\b.txt"]);
+
+        let rel = files(&["a.txt"]);
+        let e = validate_open(exe, &rel, exists).unwrap_err();
+        assert!(e.contains("not an absolute path"), "{e}");
+        let gone = files(&[r"C:\docs\missing.txt"]);
+        let e = validate_open(exe, &gone, exists).unwrap_err();
+        assert!(e.contains("does not exist"), "{e}");
+        assert!(
+            validate_open(exe, &[], exists).is_err(),
+            "at least one file"
+        );
+        let e = validate_open(r"C:\missing\app.exe", &ok, exists).unwrap_err();
+        assert!(e.contains("program"), "{e}");
+        // An app id is not a path, so only its files are checked.
+        assert!(validate_open(
+            r"shell:AppsFolder\Microsoft.WindowsNotepad_8wekyb3d8bbwe!App",
+            &ok,
+            exists
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn arguments_are_quoted_for_command_line_to_argv() {
+        assert_eq!(quote_arg(r"C:\a b\c.txt"), r#""C:\a b\c.txt""#);
+        // A trailing backslash would otherwise escape the closing quote.
+        assert_eq!(quote_arg(r"C:\dir\"), r#""C:\dir\\""#);
+        assert_eq!(quote_arg(r#"say "hi""#), r#""say \"hi\"""#);
+        assert_eq!(quote_arg(r#"a\"b"#), r#""a\\\"b""#);
+        assert_eq!(quote_arg(""), r#""""#);
+        assert_eq!(
+            command_line(&[r"C:\a.txt", r"C:\b c.txt"]),
+            r#""C:\a.txt" "C:\b c.txt""#
+        );
+    }
+
+    #[test]
+    fn programs_run_in_their_own_folder() {
+        assert_eq!(
+            parent_dir(r"C:\Program Files\App\app.exe"),
+            Some(r"C:\Program Files\App")
+        );
+        assert_eq!(parent_dir(r"C:\app.exe"), Some(r"C:\"));
+        assert_eq!(
+            parent_dir(r"\\server\share\app.exe"),
+            Some(r"\\server\share")
+        );
+        assert_eq!(parent_dir("app.exe"), None);
     }
 
     #[test]

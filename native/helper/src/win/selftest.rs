@@ -5,14 +5,21 @@
 //! It starts the helper as a child process and talks to it exactly the way
 //! Electron does, over stdin/stdout, so the protocol is tested end to end.
 
-use super::{hook, taskbar, util::*};
+use super::{genie, hook, taskbar, util::*};
+use crate::genie as geo;
 use crate::keys::{Injected, VK_BACK, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_TAB};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{channel, Receiver};
 use std::time::{Duration, Instant};
-use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, IsIconic, IsWindow};
+use windows::Win32::Foundation::{LPARAM, RECT, WPARAM};
+use windows::Win32::UI::HiDpi::{
+    SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetForegroundWindow, IsIconic, IsWindow, PostMessageW, SC_MINIMIZE, WM_CLOSE, WM_SYSCOMMAND,
+};
 
 struct Helper {
     child: Child,
@@ -375,9 +382,20 @@ fn work_area_of(h: &mut Helper, primary_rect: &Value) -> Option<Value> {
 }
 
 pub fn run() -> i32 {
+    // Physical pixels, like the helper, so rectangles from both sides agree.
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
     let mut r = Report::default();
     let started = Instant::now();
     let original_taskbar = taskbar::status();
+    // The Genie checks need Windows' own minimize animation to start ON, or
+    // "turned off and put back" could not be told apart from "never touched".
+    let machine_min_animate = genie::min_animate();
+    if machine_min_animate == Some(0) {
+        genie::set_min_animate(1);
+    }
+    let min_animate_before = genie::min_animate();
     println!(
         "{}",
         json!({ "info": "environment", "taskbar": original_taskbar, "primary": monitor_json(&primary_monitor()) })
@@ -492,7 +510,12 @@ pub fn run() -> i32 {
             }
             Err(e) => r.check("window.snapshot returns a PNG preview", false, e),
         }
+
+        genie_checks(&mut r, &mut h, hwnd, &primary, min_animate_before);
     } else {
+        for t in GENIE_CHECKS {
+            r.skip(t, "Notepad window was not detected");
+        }
         for t in [
             "Notepad appears in windows.list",
             "window.focus brings Notepad to the front",
@@ -654,6 +677,7 @@ pub fn run() -> i32 {
     }
 
     installed_apps(&mut r);
+    apps_open(&mut r);
 
     // ---- crash safety: kill the helper with the taskbar hidden --------------
     if original_taskbar["found"] == true {
@@ -679,6 +703,13 @@ pub fn run() -> i32 {
             Ok(mut h2) => {
                 let _ = h2.call("hello", json!({ "ownPids": [std::process::id()] }));
                 let _ = h2.call("hotkeys.set", json!({ "enabled": true }));
+                let genie_on = h2
+                    .call(
+                        "genie.configure",
+                        json!({ "effect": "genie", "fallback": dock_rect(&primary) }),
+                    )
+                    .is_ok();
+                let animate_off = genie::min_animate();
                 let hidden = h2.call("taskbar.hide", json!({})).is_ok();
                 sleep(500);
                 press(&[
@@ -706,6 +737,12 @@ pub fn run() -> i32 {
                     hidden && ev.is_some() && exited && s["visible"] == original_taskbar["visible"],
                     json!({ "event": ev, "exited": exited, "taskbar": s }),
                 );
+                let after = genie::min_animate();
+                r.check(
+                    "the emergency exit puts Windows' minimize animation back",
+                    genie_on && animate_off == Some(0) && exited && after == min_animate_before,
+                    json!({ "configured": genie_on, "whileOn": animate_off, "after": after, "original": min_animate_before }),
+                );
                 if !exited {
                     let _ = h2.child.kill();
                 }
@@ -720,11 +757,621 @@ pub fn run() -> i32 {
         let _ = h.call("shutdown", json!({}));
     }
 
+    genie_exit_checks(&mut r, &primary, min_animate_before);
+
     // Leave the machine as we found it, whatever happened above.
     let _ = super::watchdog::restore_record(crate::state::load(&super::watchdog::path()));
+    if let Some(v) = machine_min_animate {
+        genie::set_min_animate(v);
+    }
     println!(
         "{}",
         json!({ "summary": true, "passed": r.passed, "failed": r.failed, "skipped": r.skipped, "seconds": started.elapsed().as_secs_f32() })
     );
     r.failed as i32
+}
+
+// ---- Genie for real windows ---------------------------------------------------
+
+const GENIE_PROBE: &str =
+    "genie host: a transparent click-through window shows DWM thumbnails (candidates 1-4 probed)";
+const GENIE_CONFIG: &str =
+    "genie.configure turns Windows' own minimize animation off for the session, recorded first";
+const GENIE_MINIMIZE: &str =
+    "window.minimize plays the Genie into the Dock tile (genie.done: frames >= 10, 250..2500 ms) and minimizes";
+const GENIE_SNAPSHOT: &str = "genie.done for a minimize carries a PNG of the window (<= 256 px)";
+const GENIE_FUNNEL: &str =
+    "a screen capture 40% into the minimize shows the window's pixels inside the funnel";
+const GENIE_RESTORE: &str =
+    "window.restore plays the Genie out of the Dock tile and the window is back at its rect (+-2 px)";
+const GENIE_EXTERNAL: &str =
+    "a window minimized by itself (WM_SYSCOMMAND SC_MINIMIZE) also gets the Genie (source external)";
+const GENIE_OFF: &str = "genie.configure off puts Windows' minimize animation back";
+const GENIE_CHECKS: [&str; 8] = [
+    GENIE_PROBE,
+    GENIE_CONFIG,
+    GENIE_MINIMIZE,
+    GENIE_SNAPSHOT,
+    GENIE_FUNNEL,
+    GENIE_RESTORE,
+    GENIE_EXTERNAL,
+    GENIE_OFF,
+];
+const GENIE_MS: u64 = 560;
+
+fn num(v: &Value, k: &str) -> i32 {
+    v[k].as_f64().unwrap_or(0.0).round() as i32
+}
+
+/// A 64 px Dock tile at the bottom centre of the primary display (physical pixels).
+fn dock_rect(primary: &Value) -> Value {
+    let m = &primary["rect"];
+    json!({
+        "x": num(m, "x") + num(m, "w") / 2 - 32,
+        "y": num(m, "y") + num(m, "h") - 72,
+        "w": 64,
+        "h": 64,
+    })
+}
+
+fn to_geo(v: &Value) -> geo::Rect {
+    geo::Rect::new(
+        f64::from(num(v, "x")),
+        f64::from(num(v, "y")),
+        f64::from(num(v, "w")),
+        f64::from(num(v, "h")),
+    )
+}
+
+fn rect_of(r: &RECT) -> geo::Rect {
+    geo::Rect::new(
+        f64::from(r.left),
+        f64::from(r.top),
+        f64::from(r.right - r.left),
+        f64::from(r.bottom - r.top),
+    )
+}
+
+fn near(a: &RECT, b: &RECT, tol: i32) -> bool {
+    (a.left - b.left).abs() <= tol
+        && (a.top - b.top).abs() <= tol
+        && (a.right - b.right).abs() <= tol
+        && (a.bottom - b.bottom).abs() <= tol
+}
+
+fn rect_value(r: &RECT) -> Value {
+    rect_json(r)
+}
+
+/// genie.done without the (long) snapshot string.
+fn without_snapshot(v: &Option<Value>) -> Value {
+    let mut v = v.clone().unwrap_or(Value::Null);
+    if let Some(s) = v.get("snapshot").and_then(Value::as_str).map(str::len) {
+        v["snapshot"] = json!(format!("<{s} chars>"));
+    }
+    v
+}
+
+fn done_ok(d: &Option<Value>) -> bool {
+    d.as_ref().is_some_and(|d| {
+        d["frames"].as_u64().unwrap_or(0) >= 10
+            && (250..=2500).contains(&d["ms"].as_u64().unwrap_or(0))
+    })
+}
+
+fn pixel(buf: &[u8], w: i32, x: i32, y: i32) -> [u8; 3] {
+    let i = ((y * w + x) * 4) as usize;
+    [buf[i], buf[i + 1], buf[i + 2]]
+}
+
+fn similar(a: [u8; 3], b: [u8; 3], tol: u8) -> bool {
+    a.iter().zip(b.iter()).all(|(x, y)| x.abs_diff(*y) <= tol)
+}
+
+struct FunnelScore {
+    t: f64,
+    matched: u32,
+    samples: u32,
+    differs_from_background: u32,
+}
+
+/// Compares a capture of `area` with the window's own pixels, mapped through the
+/// strips the Genie draws at progress t.
+fn funnel_score(
+    shot: &[u8],
+    background: Option<&[u8]>,
+    area: &RECT,
+    reference: &[u8],
+    win: geo::Rect,
+    dock: geo::Rect,
+    t: f64,
+) -> FunnelScore {
+    let aw = area.right - area.left;
+    let ah = area.bottom - area.top;
+    let rw = win.w as i32;
+    let f = geo::frame(geo::Effect::Genie, win, dock, geo::Side::Bottom, t, false);
+    let mut score = FunnelScore {
+        t,
+        matched: 0,
+        samples: 0,
+        differs_from_background: 0,
+    };
+    for s in &f.strips {
+        if s.dst.w < 8.0 || s.dst.h < 2.0 {
+            continue;
+        }
+        for gy in 0..2 {
+            for gx in 0..6 {
+                let fx = (f64::from(gx) + 0.5) / 6.0;
+                let fy = (f64::from(gy) + 0.5) / 2.0;
+                let x = (s.dst.x + fx * s.dst.w) as i32 - area.left;
+                let y = (s.dst.y + fy * s.dst.h) as i32 - area.top;
+                let sx = (s.src.x + fx * s.src.w) as i32;
+                let sy = (s.src.y + fy * s.src.h) as i32;
+                if x < 0
+                    || y < 0
+                    || x >= aw
+                    || y >= ah
+                    || sx < 0
+                    || sy < 0
+                    || sx >= rw
+                    || sy >= win.h as i32
+                {
+                    continue;
+                }
+                score.samples += 1;
+                let got = pixel(shot, aw, x, y);
+                if similar(got, pixel(reference, rw, sx, sy), 48) {
+                    score.matched += 1;
+                }
+                if let Some(bg) = background {
+                    if !similar(got, pixel(bg, aw, x, y), 48) {
+                        score.differs_from_background += 1;
+                    }
+                }
+            }
+        }
+    }
+    score
+}
+
+fn genie_checks(r: &mut Report, h: &mut Helper, hwnd: i64, primary: &Value, original: Option<i32>) {
+    let target = hwnd_from_i64(hwnd);
+    let m = &primary["rect"];
+    let (mx, my) = (num(m, "x"), num(m, "y"));
+    let dock_json = dock_rect(primary);
+    let dock = to_geo(&dock_json);
+
+    // Notepad at a known place, in front.
+    let _ = h.call(
+        "window.setBounds",
+        json!({ "hwnd": hwnd, "x": mx + 40, "y": my + 60, "w": 420, "h": 320 }),
+    );
+    sleep(500);
+    let _ = h.call("window.focus", json!({ "hwnd": hwnd }));
+    sleep(400);
+    let frame = frame_rect(target);
+
+    // ---- (1) host candidates --------------------------------------------
+    let area = RECT {
+        left: frame.right + 40,
+        top: frame.top,
+        right: frame.right + 440,
+        bottom: frame.top + 320,
+    };
+    let mon_right = mx + num(m, "w");
+    if area.right > mon_right {
+        r.skip(GENIE_PROBE, "the screen is too narrow for the probe area");
+    } else {
+        let (tx, rx) = channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(genie::probe(hwnd, area));
+        });
+        match rx.recv_timeout(Duration::from_secs(20)) {
+            Ok(Ok(list)) => {
+                let working: Vec<u8> = list
+                    .iter()
+                    .filter(|p| p.thumbnail_visible && p.transparent_elsewhere)
+                    .map(|p| p.style.number())
+                    .collect();
+                // The host is topmost over the Dock: a click-through one is better.
+                let click_through: Vec<u8> = list
+                    .iter()
+                    .filter(|p| p.thumbnail_visible && p.transparent_elsewhere && p.click_through)
+                    .map(|p| p.style.number())
+                    .collect();
+                let candidates: Vec<Value> = list
+                    .iter()
+                    .map(|p| {
+                        let mut d = p.detail.clone();
+                        d["thumbnailVisible"] = json!(p.thumbnail_visible);
+                        d["transparentElsewhere"] = json!(p.transparent_elsewhere);
+                        d
+                    })
+                    .collect();
+                r.check(
+                    GENIE_PROBE,
+                    !click_through.is_empty(),
+                    json!({
+                        "working": working,
+                        "clickThrough": click_through,
+                        "use": click_through
+                            .first()
+                            .or(working.first())
+                            .map(|n| format!("YOURMAC_GENIE_HOST={n}")),
+                        "runtimeDefault": genie::HostStyle::from_env().number(),
+                        "candidates": candidates,
+                        "area": rect_value(&area),
+                    }),
+                );
+            }
+            Ok(Err(e)) => r.check(GENIE_PROBE, false, e),
+            Err(_) => r.check(GENIE_PROBE, false, "the probe did not finish within 20 s"),
+        }
+    }
+    let _ = h.call("window.focus", json!({ "hwnd": hwnd }));
+    sleep(300);
+
+    // ---- (4a) configure ---------------------------------------------------
+    let cfg = h.call(
+        "genie.configure",
+        json!({ "effect": "genie", "durationMs": GENIE_MS, "side": "bottom", "fallback": dock_json }),
+    );
+    let now = genie::min_animate();
+    let record = crate::state::load(&super::watchdog::path());
+    r.check(
+        GENIE_CONFIG,
+        cfg.as_ref().is_ok_and(|v| {
+            v["ok"] == true
+                && v["systemMinimizeAnimation"]["original"].as_i64() == original.map(i64::from)
+        }) && now == Some(0)
+            && record.minimize_animation_original == original,
+        json!({
+            "reply": cfg.clone().unwrap_or_else(|e| json!({ "error": e })),
+            "iMinAnimate": now,
+            "original": original,
+            "recorded": record.minimize_animation_original,
+        }),
+    );
+    if cfg.is_err() {
+        for t in [
+            GENIE_MINIMIZE,
+            GENIE_SNAPSHOT,
+            GENIE_FUNNEL,
+            GENIE_RESTORE,
+            GENIE_EXTERNAL,
+        ] {
+            r.skip(t, "genie.configure failed");
+        }
+    } else {
+        genie_motion_checks(r, h, hwnd, frame, dock_json.clone(), dock);
+    }
+
+    // ---- (4b) off ---------------------------------------------------------
+    let off = h.call("genie.configure", json!({ "effect": "off" }));
+    let after = genie::min_animate();
+    let record = crate::state::load(&super::watchdog::path());
+    r.check(
+        GENIE_OFF,
+        off.is_ok() && after == original && record.minimize_animation_original.is_none(),
+        json!({
+            "reply": off.unwrap_or_else(|e| json!({ "error": e })),
+            "iMinAnimate": after,
+            "original": original,
+            "recorded": record.minimize_animation_original,
+        }),
+    );
+}
+
+fn genie_motion_checks(
+    r: &mut Report,
+    h: &mut Helper,
+    hwnd: i64,
+    frame: RECT,
+    dock_json: Value,
+    dock: geo::Rect,
+) {
+    let target = hwnd_from_i64(hwnd);
+    let win = rect_of(&frame);
+    let reference = genie::capture(frame);
+    let hull = win.union(&dock);
+    let area = RECT {
+        left: hull.x as i32,
+        top: hull.y as i32,
+        right: hull.right() as i32,
+        bottom: hull.bottom() as i32,
+    };
+
+    // ---- (2) minimize ------------------------------------------------------
+    h.clear_events();
+    let reply = h.call("window.minimize", json!({ "hwnd": hwnd, "to": dock_json }));
+    let replied = Instant::now();
+    let at = Duration::from_millis(GENIE_MS * 4 / 10);
+    std::thread::sleep(at.saturating_sub(replied.elapsed()));
+    let shot_at = replied.elapsed().as_millis() as u64;
+    let shot = genie::capture(area);
+    let done = h.wait_event("genie.done", 6, |d| {
+        d["hwnd"] == hwnd && d["kind"] == "minimize"
+    });
+    let failed = h.wait_event("genie.failed", 0, |d| d["hwnd"] == hwnd);
+    sleep(200);
+    let iconic = unsafe { IsIconic(target).as_bool() };
+    let background = genie::capture(area);
+    r.check(
+        GENIE_MINIMIZE,
+        reply
+            .as_ref()
+            .is_ok_and(|v| v["ok"] == true && v["animated"] == true)
+            && done_ok(&done)
+            && done
+                .as_ref()
+                .is_some_and(|d| d["source"] == "yourmac" && d["effect"] == "genie")
+            && iconic,
+        json!({
+            "reply": reply.clone().unwrap_or_else(|e| json!({ "error": e })),
+            "done": without_snapshot(&done),
+            "failed": failed,
+            "minimized": iconic,
+            "host": genie::HostStyle::from_env().name(),
+        }),
+    );
+    let snapshot = done
+        .as_ref()
+        .and_then(|d| d["snapshot"].as_str().map(String::from));
+    r.check(
+        GENIE_SNAPSHOT,
+        snapshot
+            .as_deref()
+            .is_some_and(|s| s.starts_with("data:image/png;base64,iVBORw0KGgo")),
+        json!({ "chars": snapshot.as_ref().map(String::len) }),
+    );
+    match (shot, reference) {
+        (Some(shot), Some(reference)) => {
+            let expected = shot_at as f64 / GENIE_MS as f64;
+            let best = (0..=12)
+                .map(|i| 0.25 + 0.025 * f64::from(i))
+                .map(|t| {
+                    funnel_score(
+                        &shot,
+                        background.as_deref(),
+                        &area,
+                        &reference,
+                        win,
+                        dock,
+                        t,
+                    )
+                })
+                .max_by(|a, b| {
+                    let ra = f64::from(a.matched) / f64::from(a.samples.max(1));
+                    let rb = f64::from(b.matched) / f64::from(b.samples.max(1));
+                    ra.total_cmp(&rb)
+                })
+                .expect("at least one t");
+            let ratio = f64::from(best.matched) / f64::from(best.samples.max(1));
+            r.check(
+                GENIE_FUNNEL,
+                best.samples >= 30 && ratio >= 0.5,
+                json!({
+                    "captureAtMs": shot_at,
+                    "expectedT": (expected * 1000.0).round() / 1000.0,
+                    "bestT": best.t,
+                    "samples": best.samples,
+                    "matchWindow": (ratio * 1000.0).round() / 1000.0,
+                    "differsFromDesktop": best.differs_from_background,
+                }),
+            );
+        }
+        _ => r.check(GENIE_FUNNEL, false, "could not capture the screen"),
+    }
+
+    // ---- (2) restore -------------------------------------------------------
+    h.clear_events();
+    let reply = h.call("window.restore", json!({ "hwnd": hwnd, "from": dock_json }));
+    let done = h.wait_event("genie.done", 6, |d| {
+        d["hwnd"] == hwnd && d["kind"] == "restore"
+    });
+    let failed = h.wait_event("genie.failed", 0, |d| d["hwnd"] == hwnd);
+    sleep(400);
+    let after = frame_rect(target);
+    let restored = unsafe { !IsIconic(target).as_bool() };
+    let fg = unsafe { hwnd_to_i64(GetForegroundWindow()) };
+    r.check(
+        GENIE_RESTORE,
+        reply
+            .as_ref()
+            .is_ok_and(|v| v["ok"] == true && v["animated"] == true)
+            && done_ok(&done)
+            && restored
+            && near(&after, &frame, 2),
+        json!({
+            "reply": reply.unwrap_or_else(|e| json!({ "error": e })),
+            "done": done,
+            "failed": failed,
+            "restored": restored,
+            "before": rect_value(&frame),
+            "after": rect_value(&after),
+            "foreground": fg == hwnd,
+        }),
+    );
+
+    // ---- (3) minimized by the window itself ---------------------------------
+    sleep(400);
+    h.clear_events();
+    let posted = unsafe {
+        PostMessageW(
+            Some(target),
+            WM_SYSCOMMAND,
+            WPARAM(SC_MINIMIZE as usize),
+            LPARAM(0),
+        )
+        .is_ok()
+    };
+    let done = h.wait_event("genie.done", 6, |d| {
+        d["hwnd"] == hwnd && d["source"] == "external"
+    });
+    let failed = h.wait_event("genie.failed", 0, |d| d["hwnd"] == hwnd);
+    r.check(
+        GENIE_EXTERNAL,
+        posted
+            && done.as_ref().is_some_and(|d| d["kind"] == "minimize")
+            && done_ok(&done),
+        json!({ "posted": posted, "done": done, "failed": failed, "minimized": unsafe { IsIconic(target).as_bool() } }),
+    );
+    // Back on screen for the checks that follow.
+    let _ = h.call("window.restore", json!({ "hwnd": hwnd }));
+    for _ in 0..30 {
+        if unsafe { !IsIconic(target).as_bool() } {
+            break;
+        }
+        sleep(100);
+    }
+    let _ = h.call("window.focus", json!({ "hwnd": hwnd }));
+    sleep(300);
+}
+
+/// Crash and --restore paths for the minimize animation. Runs when no other
+/// helper is alive, because it reads and writes the one recovery record.
+fn genie_exit_checks(r: &mut Report, primary: &Value, original: Option<i32>) {
+    const KILLED: &str =
+        "Windows' minimize animation is back after the helper is killed (watchdog or --restore)";
+    const RESTORE_CLI: &str = "--restore puts Windows' minimize animation back from the record";
+
+    match Helper::start() {
+        Ok(mut h3) => {
+            let _ = h3.call("hello", json!({ "ownPids": [std::process::id()] }));
+            let cfg = h3.call(
+                "genie.configure",
+                json!({ "effect": "genie", "fallback": dock_rect(primary) }),
+            );
+            let while_on = genie::min_animate();
+            let _ = h3.child.kill();
+            let _ = h3.child.wait();
+            let mut by = None;
+            for _ in 0..40 {
+                sleep(150);
+                if genie::min_animate() == original {
+                    by = Some("watchdog");
+                    break;
+                }
+            }
+            if by.is_none() {
+                let _ = run_once(&["--restore"], "", 20);
+                if genie::min_animate() == original {
+                    by = Some("--restore");
+                }
+            }
+            r.check(
+                KILLED,
+                cfg.is_ok() && while_on == Some(0) && by.is_some(),
+                json!({
+                    "configured": cfg.is_ok(),
+                    "whileOn": while_on,
+                    "after": genie::min_animate(),
+                    "original": original,
+                    "restoredBy": by,
+                }),
+            );
+        }
+        Err(e) => r.check(KILLED, false, e),
+    }
+
+    // A record as a crashed helper would leave it, then --restore. Give the
+    // watchdog above time to finish writing its own record first.
+    sleep(600);
+    let Some(original) = original else {
+        r.skip(RESTORE_CLI, "SPI_GETANIMATION did not answer");
+        return;
+    };
+    let path = super::watchdog::path();
+    let record = crate::state::ShellState {
+        helper_pid: std::process::id(),
+        minimize_animation_original: Some(original),
+        ..Default::default()
+    };
+    let saved = crate::state::save(&path, &record).is_ok();
+    let off = genie::set_min_animate(0) && genie::min_animate() == Some(0);
+    let out = run_once(&["--restore"], "", 20);
+    let after = genie::min_animate();
+    let left = crate::state::load(&path);
+    r.check(
+        RESTORE_CLI,
+        saved && off && after == Some(original) && left.minimize_animation_original.is_none(),
+        json!({
+            "reply": out.map(|(l, c)| json!({ "lines": l, "exit": c })).unwrap_or_else(|e| json!(e)),
+            "after": after,
+            "original": original,
+            "recordAfter": left.minimize_animation_original,
+        }),
+    );
+}
+
+// ---- --apps-open ------------------------------------------------------------------
+
+fn apps_open(r: &mut Report) {
+    const REJECTS: &str =
+        "apps-open rejects a relative path and a missing file (nothing is opened)";
+    const OPENS: &str = "apps-open opens a file with a program (Notepad) in one call";
+
+    let windir = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    let notepad = format!(r"{windir}\System32\notepad.exe");
+    let missing = std::env::temp_dir()
+        .join(format!("yourmac-missing-{}.txt", std::process::id()))
+        .to_string_lossy()
+        .into_owned();
+    let relative = run_once(&["--apps-open", &notepad, "relative.txt"], "", 20);
+    let gone = run_once(&["--apps-open", &notepad, &missing], "", 20);
+    let refused = |res: &Result<(Vec<Value>, Option<i32>), String>, word: &str| {
+        res.as_ref().is_ok_and(|(lines, code)| {
+            *code == Some(1)
+                && lines.last().is_some_and(|l| {
+                    l["ok"] == false && l["error"].as_str().unwrap_or("").contains(word)
+                })
+        })
+    };
+    let ok = refused(&relative, "absolute") && refused(&gone, "does not exist");
+    let show = |res: Result<(Vec<Value>, Option<i32>), String>| {
+        res.map(|(l, c)| json!({ "lines": l, "exit": c }))
+            .unwrap_or_else(|e| json!(e))
+    };
+    r.check(
+        REJECTS,
+        ok,
+        json!({ "relative": show(relative), "missing": show(gone) }),
+    );
+
+    // The real thing: a temp file opened with Notepad's full path.
+    let stem = format!("yourmac-open-{}", std::process::id());
+    let file = std::env::temp_dir().join(format!("{stem}.txt"));
+    if std::fs::write(&file, "YourMac --apps-open selftest\r\n").is_err() {
+        r.skip(OPENS, "could not write a temp file");
+        return;
+    }
+    let path = file.to_string_lossy().into_owned();
+    let out = run_once(&["--apps-open", &notepad, &path], "", 20);
+    let said_ok = out
+        .as_ref()
+        .is_ok_and(|(l, c)| *c == Some(0) && l.last().is_some_and(|v| v["ok"] == true));
+    let mut opened = None;
+    for _ in 0..40 {
+        sleep(250);
+        opened = super::tracker::top_level_windows()
+            .into_iter()
+            .find(|w| window_text(*w).contains(&stem));
+        if opened.is_some() {
+            break;
+        }
+    }
+    let title = opened.map(window_text);
+    if let Some(w) = opened {
+        unsafe {
+            let _ = PostMessageW(Some(w), WM_CLOSE, WPARAM(0), LPARAM(0));
+        }
+        sleep(500);
+    }
+    let _ = std::fs::remove_file(&file);
+    r.check(
+        OPENS,
+        said_ok && title.is_some(),
+        json!({ "reply": show(out), "window": title }),
+    );
 }

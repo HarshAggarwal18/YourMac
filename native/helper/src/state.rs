@@ -17,11 +17,18 @@ pub struct ShellState {
     pub keep_autohide_at_logon: bool,
     /// AppBar windows we registered, as raw HWND values.
     pub appbars: Vec<i64>,
+    /// Windows' own minimize/restore animation (ANIMATIONINFO.iMinAnimate) before
+    /// YourMac turned it off for its Genie. Set while it is off. The change is
+    /// for the session only (never written to the user's profile), but it is
+    /// still put back on every exit path.
+    pub minimize_animation_original: Option<i32>,
 }
 
 impl ShellState {
     pub fn is_dirty(&self) -> bool {
-        self.taskbar_hidden || !self.appbars.is_empty()
+        self.taskbar_hidden
+            || !self.appbars.is_empty()
+            || self.minimize_animation_original.is_some()
     }
 }
 
@@ -95,6 +102,53 @@ mod tests {
             ..Default::default()
         };
         assert!(!clean.is_dirty());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn records_without_the_minimize_animation_field_still_load() {
+        // A record written by helper 2.1.0, before the Genie existed.
+        let old = r#"{
+          "helperPid": 4242,
+          "taskbarHidden": true,
+          "taskbarOriginalState": 2,
+          "keepAutohideAtLogon": false,
+          "appbars": [1234]
+        }"#;
+        let s: ShellState = serde_json::from_str(old).unwrap();
+        assert_eq!(s.helper_pid, 4242);
+        assert!(s.taskbar_hidden);
+        assert_eq!(s.appbars, vec![1234]);
+        assert_eq!(s.minimize_animation_original, None);
+    }
+
+    #[test]
+    fn the_minimize_animation_alone_makes_the_record_dirty() {
+        let mut s = ShellState {
+            helper_pid: 7,
+            minimize_animation_original: Some(1),
+            ..Default::default()
+        };
+        assert!(
+            s.is_dirty(),
+            "a turned-off animation must be put back after a crash"
+        );
+        // An original of 0 (animations were already off) still has to be recorded.
+        s.minimize_animation_original = Some(0);
+        assert!(s.is_dirty());
+        s.minimize_animation_original = None;
+        assert!(!s.is_dirty());
+
+        let d = temp_dir("animation");
+        let p = state_path(&d);
+        let s = ShellState {
+            minimize_animation_original: Some(1),
+            ..Default::default()
+        };
+        save(&p, &s).unwrap();
+        let text = std::fs::read_to_string(&p).unwrap();
+        assert!(text.contains("\"minimizeAnimationOriginal\": 1"), "{text}");
+        assert_eq!(load(&p), s);
         let _ = std::fs::remove_dir_all(&d);
     }
 

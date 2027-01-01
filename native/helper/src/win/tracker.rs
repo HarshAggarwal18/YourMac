@@ -256,6 +256,16 @@ pub fn focus(h: HWND) -> bool {
         if IsIconic(h).as_bool() {
             let _ = ShowWindow(h, SW_RESTORE);
         }
+    }
+    activate(h)
+}
+
+/// Brings a window to the front without restoring it (see `focus`).
+pub fn activate(h: HWND) -> bool {
+    unsafe {
+        if !IsWindow(Some(h)).as_bool() {
+            return false;
+        }
         if GetForegroundWindow() == h {
             return true;
         }
