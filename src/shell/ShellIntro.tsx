@@ -11,6 +11,9 @@ import { useSystem } from '../system/store';
 import './shell-intro.css';
 
 const useShellIntro = create<{ open: boolean }>(() => ({ open: false }));
+// native.shellSeen is read once when the window loads; this stops the dialog
+// coming back after a lock and unlock in the same session.
+let autoShown = false;
 
 export const canUseShellMode = () => !!native?.desktop && !!native.shellAvailable && native.mode !== 'shell';
 
@@ -28,14 +31,19 @@ export function ShellIntro() {
 
   // Once, the first time the Windows app reaches the desktop.
   useEffect(() => {
-    if (phase !== 'desktop' || !canUseShellMode() || native?.shellSeen) return;
-    const t = setTimeout(() => useShellIntro.setState({ open: true }), 1200);
+    if (phase !== 'desktop' || !canUseShellMode() || native?.shellSeen || autoShown) return;
+    const t = setTimeout(() => {
+      autoShown = true;
+      useShellIntro.setState({ open: true });
+    }, 1200);
     return () => clearTimeout(t);
   }, [phase]);
 
   useEffect(() => {
     if (!open) return;
     setState('ask');
+    // The box starts ticked; if YourMac already opens at sign-in it stays that way.
+    setAtLogin(true);
     void native!.desktop!.autostart().then(
       (on) => setAutostart(on),
       () => setAutostart(null),
@@ -51,7 +59,8 @@ export function ShellIntro() {
   const turnOn = async () => {
     setState('working');
     try {
-      if (autostart !== null && atLogin) await native!.desktop!.autostart(true);
+      // Only touch the sign-in setting if the box says something different.
+      if (autostart !== null && atLogin !== autostart) await native!.desktop!.autostart(atLogin);
       // YourMac restarts itself in shell mode.
       await native!.desktop!.setMode('shell');
     } catch (err) {
@@ -73,7 +82,10 @@ export function ShellIntro() {
         <ul>
           <li>The Windows taskbar is hidden. It comes back when you quit YourMac, and by itself if YourMac stops unexpectedly.</li>
           <li>The menu bar and the Dock keep their space on every screen, so maximized windows fit between them.</li>
-          <li>YourMac answers Alt+Tab, the Windows key, Win+Tab, Win+D, Win+S, Win+A and Win+N. Ctrl+Alt+Del and Win+L stay with Windows.</li>
+          <li>
+            YourMac answers Alt+Tab, the Windows key, Win+Tab, Win+D, Win+S, Win+A and Win+N, whichever app is in front. Ctrl+Alt+Del and Win+L
+            stay with Windows.
+          </li>
           <li>
             <b>Ctrl+Alt+Shift+Backspace</b> always takes you straight back to plain Windows.
           </li>

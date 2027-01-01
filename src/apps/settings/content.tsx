@@ -420,7 +420,15 @@ function WindowsDesktopGroup() {
       appId: 'settings',
       title: 'Stop using YourMac as your desktop?',
       message: 'YourMac restarts as one full-screen window and the Windows taskbar comes back.',
-      buttons: [{ label: 'Cancel' }, { label: 'Restart', primary: true, action: () => void desktop.setMode('classic') }],
+      buttons: [
+        { label: 'Cancel' },
+        {
+          label: 'Restart',
+          primary: true,
+          action: () =>
+            void desktop.setMode('classic').catch((err: Error) => sys().notify({ appId: 'settings', title: 'Could not switch back', body: err.message })),
+        },
+      ],
     });
   const toggleAutostart = (on: boolean) =>
     void desktop.autostart(on).then(setAutostart, (err: Error) => sys().notify({ appId: 'settings', title: 'Could not change sign-in', body: err.message }));
