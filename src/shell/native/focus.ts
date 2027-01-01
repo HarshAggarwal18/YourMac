@@ -35,7 +35,8 @@ function handBack() {
   setTimeout(() => {
     const s = useSystem.getState();
     const ext = useExternal.getState();
-    if (modal(s) || ext.front !== null || anyWindowActive()) return; // something else has focus
+    // Something else has focus, or Show Desktop (or another overlay) started in the meantime.
+    if (s.overlay || modal(s) || ext.front !== null || anyWindowActive()) return;
     // Chromium hides a window without activating another, so Windows keeps
     // the closed overlay active and the keys would go nowhere. Only then is
     // there something to hand back; a page's own document.hasFocus() can't
