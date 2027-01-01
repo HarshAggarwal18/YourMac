@@ -1,16 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { isInternalAppShown } from '../../apps/availability';
 import { APPS } from '../../apps/registry';
 import { AppIcon, NativeAppIcon } from '../../icons/AppIcon';
+import { recordLaunch } from '../../system/frecency';
 import { native } from '../../system/native';
-import { score } from '../../system/search';
+import { compareNames, rankApps } from '../../system/search';
 import { sys, useSystem } from '../../system/store';
 import { useSurfaceWindow } from '../../system/surface';
 import { usePresence } from '../usePresence';
 import { useScreen } from '../useScreen';
 
 interface Tile {
+  /** Frecency key: 'app:<id>' or 'ext:<target>'. */
   key: string;
   name: string;
+  keywords?: string[];
   icon: React.ReactNode;
   open: () => void;
 }
@@ -33,22 +37,22 @@ function LaunchpadView({ closing }: { closing: boolean }) {
   const close = () => sys().setOverlay(null);
 
   const tiles: Tile[] = useMemo(() => {
-    const builtin = APPS.filter((a) => !a.hidden && a.id !== 'launchpad').map<Tile>((a) => ({
-      key: a.id,
+    const builtin = APPS.filter((a) => a.id !== 'launchpad' && isInternalAppShown(a.id)).map<Tile>((a) => ({
+      key: `app:${a.id}`,
       name: a.name,
+      keywords: a.keywords,
       icon: <AppIcon id={a.id} size={256} />,
       open: () => sys().launch(a.id),
     }));
-    const ext = [...externalApps]
-      .sort((a, b) => a.name.localeCompare(b.name))
-      .map<Tile>((a) => ({ key: a.target, name: a.name, icon: <NativeAppIcon src={a.icon} size={256} />, open: () => void native?.apps.launch(a.target) }));
+    const ext = externalApps.map<Tile>((a) => ({
+      key: `ext:${a.target}`,
+      name: a.name,
+      icon: <NativeAppIcon src={a.icon} size={256} />,
+      open: () => void native?.apps.launch(a.target),
+    }));
     const all = [...builtin, ...ext];
-    if (!q.trim()) return all;
-    return all
-      .map((t) => ({ t, s: score(q, t.name) }))
-      .filter((x) => x.s > 0)
-      .sort((a, b) => b.s - a.s)
-      .map((x) => x.t);
+    if (!q.trim()) return all.sort((a, b) => compareNames(a.name, b.name));
+    return rankApps(q, all).map((r) => r.item);
   }, [externalApps, q]);
 
   const cols = scr.w < 1000 ? 5 : 7;
@@ -56,6 +60,12 @@ function LaunchpadView({ closing }: { closing: boolean }) {
   const perPage = cols * rows;
   const pages = Math.max(1, Math.ceil(tiles.length / perPage));
   const iconSize = Math.round(Math.min(96, scr.w / (cols * 1.9), (scr.h - 220) / (rows * 1.55)));
+
+  const launch = (t: Tile) => {
+    close();
+    recordLaunch(t.key, q);
+    t.open();
+  };
 
   useEffect(() => setPage(0), [q]);
   useEffect(() => {
@@ -68,10 +78,7 @@ function LaunchpadView({ closing }: { closing: boolean }) {
         else close();
       } else if (e.key === 'ArrowRight' && !inputRef.current?.value) setPage((p) => Math.min(pages - 1, p + 1));
       else if (e.key === 'ArrowLeft' && !inputRef.current?.value) setPage((p) => Math.max(0, p - 1));
-      else if (e.key === 'Enter' && tiles[0] && inputRef.current?.value) {
-        close();
-        tiles[0].open();
-      }
+      else if (e.key === 'Enter' && tiles[0] && inputRef.current?.value) launch(tiles[0]);
     };
     win.addEventListener('keydown', onKey, true);
     return () => win.removeEventListener('keydown', onKey, true);
@@ -108,10 +115,7 @@ function LaunchpadView({ closing }: { closing: boolean }) {
                 key={t.key}
                 className="lp-tile"
                 style={{ animationDelay: `${Math.min(i, 20) * 6}ms` }}
-                onClick={() => {
-                  close();
-                  t.open();
-                }}
+                onClick={() => launch(t)}
               >
                 <div className="lp-icon" style={{ width: iconSize, height: iconSize }}>
                   {t.icon}

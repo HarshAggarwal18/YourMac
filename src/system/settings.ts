@@ -27,6 +27,12 @@ export const ACCENTS: Record<Accent, string> = {
   graphite: '#8c8c8c',
 };
 
+/**
+ * The Dock of the browser build, and of a first start before the app list is
+ * known. The Windows desktop app replaces a Dock that still equals this with a
+ * Mac-style Dock of the person's real apps once the list arrives
+ * (migrateDock in src/system/realApps.ts), so changing it changes who is migrated.
+ */
 export const DEFAULT_DOCK = [
   'finder',
   'launchpad',
@@ -78,6 +84,8 @@ export interface SettingsState {
   reduceMotion: boolean;
   /** In a web browser: go full screen and capture shortcuts like Ctrl+W on login. */
   browserFullScreen: boolean;
+  /** Where Spotlight's "Search the web" row sends the query. */
+  searchEngine: 'google' | 'bing' | 'duckduckgo';
   reduceTransparency: boolean;
   hotCorners: { tl: HotCornerAction; tr: HotCornerAction; bl: HotCornerAction; br: HotCornerAction };
   brightness: number;
@@ -131,6 +139,7 @@ export const defaultSettings: Data = {
   showBatteryPercent: false,
   reduceMotion: false,
   browserFullScreen: true,
+  searchEngine: 'google',
   reduceTransparency: false,
   hotCorners: { tl: 'none', tr: 'none', bl: 'none', br: 'none' },
   brightness: 1,

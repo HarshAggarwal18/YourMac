@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { isInternalAppShown } from '../../apps/availability';
 import { APPS } from '../../apps/registry';
 import { PANES } from '../../apps/settings/panes';
 import { AppIcon, NativeAppIcon } from '../../icons/AppIcon';
 import { convert, evaluate, formatNumber, looksLikeMath } from '../../system/calc';
 import { formatSize, fs, kindOf, paths, TEXT_EXT, type FsEntry } from '../../system/fs';
+import { frecencyBoost, recordLaunch } from '../../system/frecency';
 import { native } from '../../system/native';
 import { power } from '../../system/power';
-import { score } from '../../system/search';
-import { useSettings } from '../../system/settings';
+import { compareRank, rankApps, score } from '../../system/search';
+import { useSettings, type SettingsState } from '../../system/settings';
 import { sys, useSystem } from '../../system/store';
 import { copyText } from '../../system/surface';
 import { entryIcon, EntryThumb } from '../DesktopIcons';
@@ -27,6 +29,20 @@ interface Result {
 }
 
 const GROUP_ORDER = ['Top Hit', 'Calculator', 'Conversion', 'Applications', 'System Settings', 'Commands', 'Folders', 'Documents', 'Web'];
+
+const SEARCH_ENGINES: Record<SettingsState['searchEngine'], { name: string; url: string }> = {
+  google: { name: 'Google', url: 'https://www.google.com/search?q=' },
+  bing: { name: 'Bing', url: 'https://www.bing.com/search?q=' },
+  duckduckgo: { name: 'DuckDuckGo', url: 'https://duckduckgo.com/?q=' },
+};
+
+/**
+ * What Spotlight calls a Windows app in its preview. Typed structurally so it
+ * accepts ExternalApp both before and after the helper reports `kind`.
+ */
+function windowsKind(app: { name: string; kind?: string }): string {
+  return app.kind === 'web' ? 'Web app' : 'Application';
+}
 
 function Glyph({ children, color }: { children: ReactNode; color: string }) {
   return (
@@ -71,6 +87,7 @@ function SpotlightPanel({ closing }: { closing: boolean }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const externalApps = useSystem((s) => s.externalApps);
+  const searchEngine = useSettings((s) => s.searchEngine);
   const close = () => sys().setOverlay(null);
 
   useEffect(() => {
@@ -149,17 +166,27 @@ function SpotlightPanel({ closing }: { closing: boolean }) {
       });
     }
 
-    for (const a of APPS) {
-      if (a.hidden) continue;
-      const sc = score(query, a.name, a.keywords);
-      if (sc) {
+    // Built-in and Windows apps are ranked together by one matcher, so a
+    // built-in copy never wins just for being built in.
+    const candidates = [
+      ...APPS.filter((a) => isInternalAppShown(a.id)).map((app) => ({ key: `app:${app.id}`, name: app.name, keywords: app.keywords, app })),
+      ...externalApps.map((ext) => ({ key: `ext:${ext.target}`, name: ext.name, ext })),
+    ];
+    for (const { item, score: sc } of rankApps(query, candidates)) {
+      const opened = (fn: () => void) =>
+        done(() => {
+          recordLaunch(item.key, query);
+          fn();
+        });
+      if ('app' in item) {
+        const a = item.app;
         out.push({
-          id: `app:${a.id}`,
+          id: item.key,
           group: 'Applications',
           title: a.name,
           icon: <AppIcon id={a.id} size={22} />,
-          score: sc + 50,
-          run: done(() => sys().launch(a.id)),
+          score: sc,
+          run: opened(() => sys().launch(a.id)),
           reveal: done(() => sys().openWindow('finder', { path: '/Applications' })),
           preview: (
             <div className="sp-preview-item">
@@ -169,23 +196,20 @@ function SpotlightPanel({ closing }: { closing: boolean }) {
             </div>
           ),
         });
-      }
-    }
-    for (const a of externalApps) {
-      const sc = score(query, a.name);
-      if (sc) {
+      } else {
+        const a = item.ext;
         out.push({
-          id: `ext:${a.target}`,
+          id: item.key,
           group: 'Applications',
           title: a.name,
           icon: <NativeAppIcon src={a.icon} size={22} />,
           score: sc,
-          run: done(() => void native?.apps.launch(a.target)),
+          run: opened(() => void native?.apps.launch(a.target)),
           preview: (
             <div className="sp-preview-item">
               <NativeAppIcon src={a.icon} size={128} />
               <div className="sp-preview-name">{a.name}</div>
-              <div className="muted">Windows application</div>
+              <div className="muted">{windowsKind(a)}</div>
             </div>
           ),
         });
@@ -222,29 +246,42 @@ function SpotlightPanel({ closing }: { closing: boolean }) {
         });
     }
     for (const f of files) {
-      const sc = score(query, f.name) || 100;
+      const key = `file:${f.path}`;
+      // The file search already matched these, so the learned boost only re-orders them.
+      const sc = (score(query, f.name) || 100) + frecencyBoost(key, query);
       out.push({
-        id: `file:${f.path}`,
+        id: key,
         group: f.kind === 'dir' ? 'Folders' : 'Documents',
         title: f.name,
         subtitle: paths.dirname(f.path).replace(fs.dirs.home, '~'),
         icon: entryIcon(f, 22),
         score: sc - 200,
-        run: done(() => openEntry(f)),
+        run: done(() => {
+          recordLaunch(key, query);
+          openEntry(f);
+        }),
         reveal: done(() => revealInFinder(f.path)),
         preview: <FilePreview entry={f} />,
       });
     }
+    const engine = SEARCH_ENGINES[searchEngine] ?? SEARCH_ENGINES.google;
+    const url = engine.url + encodeURIComponent(query);
     out.push({
       id: 'web',
       group: 'Web',
       title: `Search the web for “${query}”`,
+      subtitle: engine.name,
       icon: <AppIcon id="browser" size={22} />,
       score: -1000,
-      run: done(() => sys().launch('browser', { url: `https://duckduckgo.com/?q=${encodeURIComponent(query)}` })),
+      // The desktop app hands searches to the person's own default browser;
+      // only the browser build has nothing but the built-in one.
+      run: done(() => {
+        if (native) void native.shell.openExternal(url).catch(() => undefined);
+        else sys().launch('browser', { url });
+      }),
     });
 
-    out.sort((a, b) => b.score - a.score);
+    out.sort((a, b) => compareRank(a.score, a.title, b.score, b.title));
     // Only a real match is promoted to Top Hit; otherwise it stays in its own
     // group (with nothing else matching, that leaves the web search row).
     const top = out[0] && out[0].score > 0 ? out[0] : undefined;
@@ -254,7 +291,7 @@ function SpotlightPanel({ closing }: { closing: boolean }) {
       grouped.push(...out.filter((r) => r.group === g && r !== top).slice(0, g === 'Documents' ? 8 : 5));
     }
     return grouped;
-  }, [q, files, externalApps]);
+  }, [q, files, externalApps, searchEngine]);
 
   useEffect(() => setSel(0), [q]);
   useEffect(() => {
