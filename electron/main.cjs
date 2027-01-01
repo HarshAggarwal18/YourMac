@@ -13,7 +13,7 @@
  */
 'use strict';
 
-const { app, BrowserWindow, ipcMain, shell, protocol, session, Menu, nativeTheme } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, shell, protocol, session, Menu, nativeTheme } = require('electron');
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const os = require('node:os');
@@ -902,9 +902,23 @@ function startDesktop() {
     devTools: !app.isPackaged,
     log: (m) => console.log(`[desktop] ${m}`),
   });
-  void desktop.start().then((host) => {
-    if (process.env.YOURMAC_DEVTOOLS === '1') host.webContents.openDevTools({ mode: 'detach' });
-  });
+  desktop.start().then(
+    (host) => {
+      if (process.env.YOURMAC_DEVTOOLS === '1') host.webContents.openDevTools({ mode: 'detach' });
+    },
+    (err) => {
+      // Nothing of the desktop is on screen. Put Windows back and open as a window instead.
+      console.error(`[desktop] could not start: ${(err && err.stack) || err}`);
+      void desktop
+        .stop()
+        .catch(() => undefined)
+        .finally(() => {
+          dialog.showErrorBox('YourMac', `YourMac could not start as your desktop (${err && err.message}). It will open as a window instead.`);
+          app.relaunch({ args: [...process.argv.slice(1).filter((a) => a !== '--classic'), '--classic'] });
+          app.exit(1);
+        });
+    },
+  );
 }
 
 if (!app.requestSingleInstanceLock()) {
