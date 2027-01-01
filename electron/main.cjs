@@ -709,12 +709,18 @@ handle('desktop:seen', () => {
 });
 
 // Open at sign-in: a per-user Run entry named "YourMac", which the uninstaller
-// removes. Only the installed app can register itself; a dev build answers null.
+// removes. Only the installed app registers itself: a dev build or the portable
+// zip (no uninstaller next to it, so nothing would remove the entry) answers null.
 const LOGIN_ITEM = { path: process.execPath, args: ['--autostart'], name: 'YourMac' };
+const installed = () =>
+  app.isPackaged && IS_WIN && fs.existsSync(path.join(path.dirname(process.execPath), `Uninstall ${app.getName()}.exe`));
 handle('desktop:autostart', (_e, on) => {
-  if (!app.isPackaged || !IS_WIN) return null;
+  if (!installed()) return null;
   if (typeof on === 'boolean') app.setLoginItemSettings({ ...LOGIN_ITEM, openAtLogin: on });
-  return app.getLoginItemSettings(LOGIN_ITEM).openAtLogin;
+  // openAtLogin looks for a value named after the AppUserModelID, not LOGIN_ITEM.name;
+  // launchItems lists each Run value with its name and whether Windows has it enabled.
+  const { launchItems = [] } = app.getLoginItemSettings({ path: LOGIN_ITEM.path, args: LOGIN_ITEM.args });
+  return launchItems.some((i) => i.name === LOGIN_ITEM.name && i.scope === 'user' && i.enabled);
 });
 
 // ---------------------------------------------------------------- protocols
