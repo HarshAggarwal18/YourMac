@@ -2,7 +2,7 @@
 
 All notable changes to YourMac. Versions follow [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 2.1.0 — 2027-01-01
 
 - **Shell mode (Windows):** YourMac can be your whole desktop instead of one full-screen window. It hides the taskbar, reserves space for the menu bar and Dock on every screen, gives each YourMac app its own window, and treats Windows programs as apps: Dock icon with a running dot, app switcher, Mission Control previews, Hide and Quit. Offered on first start; nothing changes until you accept. See [docs/shell-mode.md](docs/shell-mode.md).
 - **Native helper** (`native/helper`, Rust): tracks Windows programs' windows, runs the global shortcuts (Alt+Tab, the Windows key, Alt+Space and others), manages the taskbar and reserved space, and restores Windows if YourMac crashes or is killed. Emergency exit: Ctrl+Alt+Shift+Backspace.
