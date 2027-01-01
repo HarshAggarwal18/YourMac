@@ -5,8 +5,10 @@
 #   chord <vk>[+<vk>...]   press the keys in order, release them in reverse
 #   down <vk> / up <vk>    hold or release one key
 #   sleep <ms>
-#   move <x> <y>           put the pointer there (physical pixels)
-#   click <x> <y>          move there and click the left button
+#   move <x> <y>           glide the pointer there (physical pixels), as mouse input
+#   click <x> <y>          glide there and click the left button
+#   windows                visible top-level windows, front to back
+#   minimize-consoles      minimize console windows (the CI runner's log window)
 #   fg                     the foreground window
 #   shell                  taskbar visibility, auto-hide and the primary work area
 #   proc <name>            working set and CPU time of the processes with that name
@@ -45,14 +47,67 @@ public static class YmInput {
     keybd_event(vk, (byte)MapVirtualKey(vk, 0), flags, UIntPtr.Zero);
   }
 
-  public static void Move(int x, int y) { SetCursorPos(x, y); }
+  [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT p);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc cb, IntPtr l);
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int i);
+  [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
+  public delegate bool EnumProc(IntPtr h, IntPtr l);
+  [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
+
+  // Real mouse input (MOUSEEVENTF_MOVE | ABSOLUTE | VIRTUALDESK), not SetCursorPos:
+  // low-level mouse hooks, which Electron uses to forward the pointer to
+  // click-through windows, only see input events.
+  static void MoveOnce(int x, int y) {
+    int vx = GetSystemMetrics(76), vy = GetSystemMetrics(77), vw = GetSystemMetrics(78), vh = GetSystemMetrics(79);
+    int nx = (int)(((long)(x - vx) * 65535) / Math.Max(1, vw - 1));
+    int ny = (int)(((long)(y - vy) * 65535) / Math.Max(1, vh - 1));
+    mouse_event(0x0001 | 0x8000 | 0x4000, nx, ny, 0, UIntPtr.Zero);
+  }
+
+  public static void Move(int x, int y) {
+    POINT p; GetCursorPos(out p);
+    for (int i = 1; i <= 10; i++) {
+      MoveOnce(p.X + (x - p.X) * i / 10, p.Y + (y - p.Y) * i / 10);
+      System.Threading.Thread.Sleep(15);
+    }
+  }
 
   public static void Click(int x, int y) {
-    SetCursorPos(x, y);
-    System.Threading.Thread.Sleep(40);
+    Move(x, y);
+    System.Threading.Thread.Sleep(60);
     mouse_event(0x0002 /* LEFTDOWN */, 0, 0, 0, UIntPtr.Zero);
-    System.Threading.Thread.Sleep(40);
+    System.Threading.Thread.Sleep(50);
     mouse_event(0x0004 /* LEFTUP */, 0, 0, 0, UIntPtr.Zero);
+  }
+
+  public static string Windows() {
+    var sb = new StringBuilder("[");
+    int n = 0;
+    EnumWindows((h, l) => {
+      if (!IsWindowVisible(h) || n >= 14) return true;
+      RECT r; GetWindowRect(h, out r);
+      if (r.Right - r.Left <= 0 || r.Bottom - r.Top <= 0) return true;
+      var t = new StringBuilder(64); GetWindowText(h, t, 64);
+      var c = new StringBuilder(64); GetClassName(h, c, 64);
+      uint pid; GetWindowThreadProcessId(h, out pid);
+      bool top = (GetWindowLong(h, -20) & 0x8) != 0;
+      if (n++ > 0) sb.Append(",");
+      sb.Append("{\"hwnd\":" + h.ToInt64() + ",\"pid\":" + pid + ",\"class\":\"" + Esc(c.ToString()) + "\",\"title\":\"" + Esc(t.ToString()) + "\",\"topmost\":" + (top ? "true" : "false") + ",\"min\":" + (IsIconic(h) ? "true" : "false") + ",\"rect\":[" + r.Left + "," + r.Top + "," + r.Right + "," + r.Bottom + "]}");
+      return true;
+    }, IntPtr.Zero);
+    return sb.Append("]").ToString();
+  }
+
+  public static string MinimizeConsoles() {
+    int n = 0;
+    EnumWindows((h, l) => {
+      var c = new StringBuilder(64); GetClassName(h, c, 64);
+      if (IsWindowVisible(h) && !IsIconic(h) && c.ToString() == "ConsoleWindowClass") { ShowWindow(h, 6); n++; }
+      return true;
+    }, IntPtr.Zero);
+    return "{\"minimized\":" + n + "}";
   }
 
   static string Esc(string s) {
@@ -108,6 +163,8 @@ while ($true) {
         $out = '{"count":' + $ps.Count + ',"workingSet":' + [long]$ws + ',"cpuSeconds":' + [double]$cpu + '}'
       }
       'fg' { $out = [YmInput]::Foreground() }
+      'windows' { $out = '{"windows":' + [YmInput]::Windows() + '}' }
+      'minimize-consoles' { $out = [YmInput]::MinimizeConsoles() }
       'shell' { $out = [YmInput]::Shell() }
       default { $out = '{"error":"unknown command"}' }
     }

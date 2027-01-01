@@ -11,7 +11,7 @@ import { setWorkAreaProvider, useSystem } from '../../system/store';
 import { registerSurface, SurfaceContext, type Surface, type SurfaceKind } from '../../system/surface';
 import { useApplyTheme } from '../theme';
 import { activeDisplay, setActiveDisplay, toRect, useDisplays } from './displays';
-import { startExternal, useExternal } from './external';
+import { focusWindow, startExternal, useExternal } from './external';
 import { startFocusKeeper } from './focus';
 import { setShellScreenshot, startHotkeys } from './hotkeys';
 import { takeScreenshot } from './screenshot';
@@ -131,7 +131,7 @@ function startTaskbar(): () => void {
 async function start(): Promise<() => void> {
   if (import.meta.env.DEV) {
     // For driving shell mode from tests on the dev server only; never in a build.
-    (window as unknown as { __yourmacDebug: unknown }).__yourmacDebug = { system: useSystem, settings: useSettings, displays: useDisplays, external: useExternal, switcher: useSwitcher };
+    (window as unknown as { __yourmacDebug: unknown }).__yourmacDebug = { system: useSystem, settings: useSettings, displays: useDisplays, external: useExternal, switcher: useSwitcher, actions: { focusWindow } };
   }
   const info = await desktop().info();
   helperRunning = info.helper;

@@ -55,7 +55,14 @@ async function check(name, fn, opts = {}) {
       emit({ test: name, ok: null, skipped: true, detail: err.message });
     } else {
       counts.failed++;
-      emit({ test: name, ok: false, detail: String((err && err.stack) || err).slice(0, 4000) });
+      // What Windows had in front when it failed.
+      let state = '';
+      if (IS_WIN) {
+        const fg = await input.cmd('fg').catch((e) => e.message);
+        const z = await input.cmd('windows').catch((e) => e.message);
+        state = `\nforeground: ${JSON.stringify(fg)}\nwindows front to back: ${JSON.stringify(z.windows || z)}`;
+      }
+      emit({ test: name, ok: false, detail: `${String((err && err.stack) || err).slice(0, 1800)}${state}`.slice(0, 4000) });
     }
     return false;
   }
@@ -292,11 +299,21 @@ const fgIsNotepad = async () => {
   return /notepad/i.test(fg.className) || /notepad/i.test(fg.title) ? fg : null;
 };
 const sameRect = (a, b, tol = 2) => a.every((v, i) => Math.abs(v - b[i]) <= tol);
+/** Puts Notepad in front the way the Dock does (through the helper), unless it already is. */
+async function bringNotepadForward() {
+  if (await fgIsNotepad()) return;
+  const w = await notepad();
+  if (!w) throw new Error('Notepad is not tracked');
+  await store(`d.actions.focusWindow(${Number(w.hwnd)})`);
+  await until('Notepad in front', fgIsNotepad, 4000);
+}
 
 // ----------------------------------------------------------------- checks
 
 async function main() {
   const devServer = await ensureDevServer();
+  // The CI runner keeps a log console on its desktop; it is not part of the test.
+  if (IS_WIN) emit({ info: 'consoles', ...(await input.cmd('minimize-consoles')) });
   emit({ info: 'environment', platform: process.platform, node: process.version, devUrl: DEV_URL, devServer });
   const baseline = IS_WIN ? await input.cmd('shell') : null;
   if (baseline) emit({ info: 'baseline', ...baseline });
@@ -317,7 +334,13 @@ async function main() {
     const menubar = await surface('menubar');
     const geo = await menubar.evaluate(() => ({ x: window.screenX, y: window.screenY, w: window.innerWidth, h: window.innerHeight }));
     const d = info.displays.find((x) => String(x.id) === primaryId());
-    if (geo.h !== info.menubarHeight || geo.y !== d.bounds.y || geo.w !== d.bounds.width) throw new Error(`menu bar window at ${JSON.stringify(geo)}, display ${JSON.stringify(d.bounds)}`);
+    // Give the AppBars time to change the work area, which moves windows.
+    await sleep(2500);
+    const geo2 = await menubar.evaluate(() => ({ x: window.screenX, y: window.screenY, w: window.innerWidth, h: window.innerHeight }));
+    if (geo2.h !== info.menubarHeight || geo2.y !== d.bounds.y || geo2.w !== d.bounds.width) {
+      const all = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((w) => ({ frame: w.webContents.mainFrame.name, bounds: w.getBounds() })));
+      throw new Error(`menu bar window at ${JSON.stringify(geo2)} (first ${JSON.stringify(geo)}), display ${JSON.stringify(d.bounds)}; windows ${JSON.stringify(all)}`);
+    }
     return { surfaces: have.filter((n) => n.startsWith('surface:')).length, menubar: geo };
   });
 
@@ -437,7 +460,7 @@ async function main() {
   // ---- global shortcuts while a Windows program is in front
   await check('Alt+Space opens Spotlight while Notepad is in front, Esc hands focus back', async () => {
     if (!np) skip('Notepad was not tracked');
-    await until('Notepad in front', fgIsNotepad, 4000);
+    await bringNotepadForward();
     await input.chord('alt', 'space');
     await until('Spotlight', () => store(`d.system.getState().overlay === 'spotlight'`), 4000);
     await sleep(400);
@@ -451,7 +474,7 @@ async function main() {
 
   await check('Alt+Tab switches between Notepad and a YourMac window', async () => {
     if (!np || !finderName) skip('needs Notepad and Finder');
-    await until('Notepad in front', fgIsNotepad, 4000);
+    await bringNotepadForward();
     await input.cmd(`down ${VK.alt}`);
     await input.chord('tab');
     let sw;
