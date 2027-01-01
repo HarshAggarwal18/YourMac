@@ -1,9 +1,10 @@
 import { setExternalApps } from './fs';
 import { fs, paths } from './fs';
 import { setScreenshotHandler } from './keyboard';
-import { native } from './native';
+import { isWindowsApp, native, type ExternalApp } from './native';
+import { applyWindowsDock, appsLoaded, setDefaultBrowser } from './realApps';
 import { useSettings } from './settings';
-import { sys } from './store';
+import { sys, useSystem } from './store';
 
 function stamp(d = new Date()) {
   const p = (n: number) => String(n).padStart(2, '0');
@@ -20,25 +21,31 @@ function flash() {
   });
 }
 
-/** Wires desktop-app features (real apps, user name, screenshots) when available. */
-export function startNativeIntegration(): () => void {
-  setScreenshotHandler(async () => {
-    if (!native) {
-      sys().notify({ appId: 'camera', title: 'Screenshots need the desktop app', body: 'In a browser, use your system’s screenshot tool.' });
-      return;
-    }
-    try {
-      const data = await native.window.capture();
-      flash();
-      const name = `Screenshot ${stamp()}.png`;
-      await fs.ready();
-      const path = paths.join(fs.dirs.desktop, name);
-      await fs.writeDataUrl(path, data);
-      sys().notify({ appId: 'preview', title: 'Screenshot saved', body: name, action: () => sys().launch('preview', { path }) });
-    } catch (err) {
-      sys().notify({ appId: 'preview', title: 'Couldn’t take a screenshot', body: String((err as Error).message) });
-    }
-  });
+/**
+ * Wires desktop-app features (real apps, user name, screenshots) when available.
+ * The classic app takes screenshots of its own window here; shell mode has its
+ * own screenshots (src/shell/native/screenshot.tsx) and passes false.
+ */
+export function startNativeIntegration({ screenshots = true }: { screenshots?: boolean } = {}): () => void {
+  if (screenshots) {
+    setScreenshotHandler(async () => {
+      if (!native) {
+        sys().notify({ appId: 'camera', title: 'Screenshots need the desktop app', body: 'In a browser, use your system’s screenshot tool.' });
+        return;
+      }
+      try {
+        const data = await native.window.capture();
+        flash();
+        const name = `Screenshot ${stamp()}.png`;
+        await fs.ready();
+        const path = paths.join(fs.dirs.desktop, name);
+        await fs.writeDataUrl(path, data);
+        sys().notify({ appId: 'preview', title: 'Screenshot saved', body: name, action: () => sys().launch('preview', { path }) });
+      } catch (err) {
+        sys().notify({ appId: 'preview', title: 'Couldn’t take a screenshot', body: String((err as Error).message) });
+      }
+    });
+  }
 
   if (!native) return () => undefined;
   let cancelled = false;
@@ -49,8 +56,25 @@ export function startNativeIntegration(): () => void {
       s.set({ userName: pretty });
     }
   });
-  void native.apps.list().then((apps) => {
-    if (cancelled) return;
+  const stopApps = startInstalledApps();
+  return () => {
+    cancelled = true;
+    stopApps();
+  };
+}
+
+/**
+ * Keeps the installed Windows (or Linux) apps in the store, the /Applications
+ * folder and the real-app mapping (src/system/realApps.ts) up to date.
+ */
+function startInstalledApps(): () => void {
+  const bridge = native!;
+  let live = true;
+  let last = '';
+  const apply = (apps: ExternalApp[]) => {
+    const sig = JSON.stringify(apps);
+    if (!live || sig === last) return;
+    last = sig;
     sys().setExternalApps(apps);
     setExternalApps(
       apps.map((a) => ({
@@ -63,8 +87,45 @@ export function startNativeIntegration(): () => void {
         icon: a.icon,
       })),
     );
+    appsLoaded();
+  };
+  // The default browser decides what stands in for the built-in Browser; it can change with the apps.
+  const browser = () => (isWindowsApp ? bridge.system.defaultBrowser().catch(() => null) : Promise.resolve(null));
+  void Promise.all([bridge.apps.list(), browser()])
+    .then(([apps, b]) => {
+      if (!live) return;
+      setDefaultBrowser(b);
+      apply(apps);
+    })
+    .catch((err: Error) => {
+      console.warn(`[apps] ${err.message}`);
+      // Without a list nothing is replaced: the built-in apps stay available.
+      if (live) appsLoaded();
+    });
+  const offChanged = bridge.apps.onChanged((apps) => {
+    void browser().then((b) => {
+      if (!live) return;
+      setDefaultBrowser(b);
+      apply(apps);
+    });
+  });
+  // Opening Launchpad or Spotlight asks again: the main process refreshes a
+  // list that is a few minutes old in the background and reports any change.
+  const offOverlay = useSystem.subscribe((st, prev) => {
+    if (st.overlay === prev.overlay || (st.overlay !== 'launchpad' && st.overlay !== 'spotlight')) return;
+    void bridge.apps
+      .list()
+      .then(apply)
+      .catch(() => undefined);
+  });
+  // "Reset" in Settings brings back the browser build's Dock; swap in the real apps again.
+  const offDock = useSettings.subscribe((st, prev) => {
+    if (st.dockPinned !== prev.dockPinned) applyWindowsDock();
   });
   return () => {
-    cancelled = true;
+    live = false;
+    offChanged();
+    offOverlay();
+    offDock();
   };
 }

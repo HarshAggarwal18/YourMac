@@ -5,7 +5,8 @@ import { formatClock, useBattery, useOnline } from '../system/hooks';
 import { menuBarFor } from '../system/menus';
 import { power } from '../system/power';
 import { useSettings } from '../system/settings';
-import { isShellMode, native } from '../system/native';
+import { isShellMode, isWindowsApp, native } from '../system/native';
+import { openRealRole } from '../system/realApps';
 import { activeAppId, sys, useSystem } from '../system/store';
 import { useSurface } from '../system/surface';
 import type { MenuDef } from '../system/types';
@@ -25,7 +26,13 @@ function systemMenu(): MenuDef {
     items: [
       { label: 'About This Mac', action: () => s.launch('about') },
       { separator: true },
-      { label: 'System Settings…', action: () => s.launch('settings') },
+      // On Windows the system's settings are Windows Settings; YourMac's own sit next to them.
+      ...(isWindowsApp
+        ? [
+            { label: 'System Settings…', action: () => openRealRole('settings') },
+            { label: 'YourMac Settings…', action: () => s.launch('settings') },
+          ]
+        : [{ label: 'System Settings…', action: () => s.launch('settings') }]),
       { separator: true },
       { label: 'Force Quit…', shortcut: '⌥⌘⎋', action: () => s.setOverlay('forcequit') },
       { separator: true },

@@ -2,7 +2,9 @@
  * Shell mode, end to end, on a real Windows desktop (GitHub's windows-latest
  * runner in CI). Starts YourMac as the desktop with the native helper, then
  * drives it the way a person would: real mouse clicks on the Dock, real key
- * presses for the global shortcuts, Notepad as a real Windows program. Windows
+ * presses for the global shortcuts, Notepad as a real Windows program. It also
+ * checks that the person's installed Windows apps stand in for YourMac's own
+ * copies in Spotlight, Launchpad and the Dock, and open by their app id. Windows
  * state (foreground window, taskbar, work area) is read independently of
  * YourMac by tests/windows/input.ps1.
  *
@@ -17,7 +19,7 @@
  */
 'use strict';
 const { _electron } = require('@playwright/test');
-const { spawn, execFileSync } = require('node:child_process');
+const { spawn, execFile, execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const readline = require('node:readline');
@@ -26,7 +28,7 @@ const ROOT = path.join(__dirname, '..', '..');
 const OUT = process.env.E2E_OUT || path.join(ROOT, 'shell-e2e');
 const DEV_URL = process.env.YOURMAC_DEV_URL || 'http://127.0.0.1:5173';
 const IS_WIN = process.platform === 'win32';
-const VK = { ctrl: 'A2', shift: 'A0', alt: 'A4', win: '5B', tab: '09', space: '20', esc: '1B', back: '08', d: '44' };
+const VK = { ctrl: 'A2', shift: 'A0', alt: 'A4', win: '5B', tab: '09', space: '20', esc: '1B', back: '08', d: '44', enter: '0D' };
 
 fs.mkdirSync(OUT, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -542,6 +544,187 @@ async function bringNotepadForward() {
   await until('Notepad in front', fgIsNotepad, 4000);
 }
 
+// ----------------------------------------------------------------- installed apps
+// In the Windows app the person's real apps stand in for YourMac's own copies
+// (src/system/realApps.ts). These helpers read the app list, Spotlight,
+// Launchpad and the windows the helper tracks, all from outside that code.
+
+const lower = (s) => String(s || '').trim().toLowerCase();
+const fileOf = (p) => lower(p).split(/[\\/]/).pop();
+const sameName = (a, b) => lower(a).replace(/\s+/g, ' ') === lower(b).replace(/\s+/g, ' ');
+const byAumid = (apps, id) => apps.find((a) => lower(a.aumid) === lower(id));
+const byName = (apps, name) => apps.find((a) => sameName(a.name, name));
+const isExplorerApp = (a) => lower(a.aumid) === 'microsoft.windows.explorer' || fileOf(a.exe) === 'explorer.exe';
+// Edge's own web apps (PWAs) start msedge.exe too; they are not Edge.
+const isEdgeApp = (a) => a.kind !== 'web' && (a.name === 'Microsoft Edge' || lower(a.aumid) === 'msedge' || fileOf(a.exe) === 'msedge.exe');
+const SETTINGS_AUMID = 'windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel';
+
+/** Spotlight's expected Top Hit per query; a query runs only when one of its apps is installed. */
+const TOP_HITS = [
+  ['edge', ['Microsoft Edge']],
+  ['chrome', ['Google Chrome']],
+  ['notepad', ['Notepad']],
+  ['cmd', ['Command Prompt']],
+  // PowerShell 7 ties with Windows PowerShell for "powershell" (same score and
+  // name length) and wins alphabetically; either is a PowerShell, so both pass.
+  ['powershell', ['Windows PowerShell'], /^PowerShell 7\b/],
+  ['explorer', ['File Explorer']],
+  ['finder', ['File Explorer']],
+  ['settings', ['Settings']],
+  ['task manager', ['Task Manager']],
+  ['notpad', ['Notepad']],
+];
+
+/**
+ * YourMac's copies that a real Windows app replaces, with the names of the
+ * apps that do (the same lists as src/system/realApps.ts), or null when one
+ * always does: File Explorer ships with Windows, and the default browser (or,
+ * without one, the web) stands in for Browser.
+ */
+const REPLACED = [
+  ['Finder', null],
+  ['Browser', null],
+  ['Text Editor', ['Notepad']],
+  ['Notes', ['Sticky Notes', 'Microsoft Sticky Notes', 'OneNote', 'OneNote for Windows 10', 'Microsoft OneNote', 'Notepad']],
+  ['Terminal', ['Terminal', 'Windows Terminal', 'Terminal Preview', 'Windows PowerShell']],
+  ['Calculator', ['Calculator']],
+  ['Camera', ['Camera']],
+  ['Music', ['Media Player', 'Spotify']],
+  ['Preview', ['Photos', 'Microsoft Photos']],
+  ['Activity Monitor', ['Task Manager']],
+  ['Calendar', ['Outlook (new)', 'Calendar']],
+  ['Reminders', ['Microsoft To Do', 'To Do']],
+  ['Clock', ['Clock', 'Alarms & Clock']],
+];
+/** The built-in names that must not be listed with this app list, each with the real app that replaces it. */
+const replacedNow = (apps) =>
+  REPLACED.map(([name, real]) => [name, real === null ? 'always' : real.find((r) => byName(apps, r))]).filter(([, by]) => by);
+
+/** Apps to open by app id, best first: Store apps (Notepad on Windows 11, Settings everywhere), then programs Windows Server also has. */
+const LAUNCH_PACKAGED = ['Microsoft.WindowsNotepad_8wekyb3d8bbwe!App', SETTINGS_AUMID, 'Microsoft.WindowsCalculator_8wekyb3d8bbwe!App', 'Microsoft.Paint_8wekyb3d8bbwe!App'];
+const LAUNCH_DESKTOP = ['Character Map', 'Remote Desktop Connection'];
+
+/** mulberry32: the "random" apps are the same on every run with the same app list. */
+function seeded(seed) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = s;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+function sample(list, n, seed) {
+  const rnd = seeded(seed);
+  const pool = [...list];
+  const out = [];
+  while (out.length < n && pool.length) out.push(pool.splice(Math.floor(rnd() * pool.length), 1)[0]);
+  return out;
+}
+
+/** The helper's own Apps folder listing, timed: what apps.list() waits for when nothing is cached. */
+function helperAppsList() {
+  const exe = path.join(ROOT, 'build', 'native', 'yourmac-helper.exe');
+  if (!fs.existsSync(exe)) return Promise.resolve({ error: 'the helper is not built' });
+  const t0 = Date.now();
+  return new Promise((resolve) => {
+    execFile(exe, ['--apps-list'], { timeout: 30000, windowsHide: true, maxBuffer: 64 * 1024 * 1024 }, (err, stdout) => {
+      const wallMs = Date.now() - t0;
+      try {
+        const o = JSON.parse(String(stdout).trim().split(/\r?\n/).pop());
+        resolve({ count: Array.isArray(o.apps) ? o.apps.length : null, ms: o.ms, wallMs, error: o.error });
+      } catch {
+        resolve({ error: err ? err.message : 'no JSON reply', wallMs });
+      }
+    });
+  });
+}
+
+/**
+ * Whether a tracked window belongs to an installed app: by app id, program
+ * path, the program a "<known folder>\<program>.exe" id names, the Store
+ * package folder it runs from, or, for a Store app drawn inside
+ * ApplicationFrameHost, the frame's title.
+ */
+function windowOf(w, a) {
+  const exe = lower(w.exe);
+  if (a.aumid && lower(w.aumid) === lower(a.aumid)) return true;
+  if (!exe && w.className !== 'ApplicationFrameWindow') return false;
+  if (a.exe && exe === lower(a.exe)) return true;
+  const prog = /([^\\/]+\.exe)$/i.exec(a.aumid || a.exe || '');
+  if (prog && fileOf(exe) === lower(prog[1])) return true;
+  const fam = /^([^_!\\]+)_[a-z0-9]{13}!/i.exec(a.aumid || '');
+  if (fam && exe.includes(`\\windowsapps\\${lower(fam[1])}_`)) return true;
+  return w.className === 'ApplicationFrameWindow' && sameName(w.title, a.name);
+}
+
+const trackedWindows = () => H(() => Object.values(window.__yourmacDebug.external.getState().windows));
+const closeTracked = (hwnd) => H((h) => window.yourmac.desktop.helper('window.close', { hwnd: h }), hwnd).catch((e) => e.message);
+const brief = (w) => ({ hwnd: w.hwnd, title: w.title, exe: w.exe, className: w.className, aumid: w.aumid });
+const dockSel = (key) => `.dock-item[data-key="${key.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"]`;
+const SPOTLIGHT_FIELD = '[data-testid="spotlight"] input';
+
+/** Opens Spotlight with a real Alt+Space, as the Notepad check does, and returns the overlay page. */
+async function openSpotlight() {
+  await store(`d.system.getState().setOverlay(null)`);
+  await input.chord('alt', 'space');
+  await until('Spotlight', () => store(`d.system.getState().overlay === 'spotlight'`), 4000);
+  const overlay = await surface('overlay');
+  await until('the Spotlight field', () => overlay.evaluate((sel) => !!document.querySelector(sel), SPOTLIGHT_FIELD), 4000);
+  return overlay;
+}
+
+/** Runs fn with Spotlight open, then empties the field (Esc would only clear it) and closes it with a real Esc. */
+async function withSpotlight(label, fn) {
+  const overlay = await openSpotlight();
+  let out;
+  let err = null;
+  try {
+    out = await fn(overlay);
+  } catch (e) {
+    err = e;
+  }
+  const closeErr = await overlay
+    .fill(SPOTLIGHT_FIELD, '', { timeout: 3000 })
+    .then(() => escCloses('Spotlight', label))
+    .then(
+      () => null,
+      (e) => e,
+    );
+  if (err && closeErr) throw new Error(`${err.message}\n(closing Spotlight also failed: ${closeErr.message.slice(0, 2000)})`);
+  if (err || closeErr) throw err || closeErr;
+  return out;
+}
+
+/**
+ * Types a query into Spotlight and reads its rows: group, title, and whether
+ * the icon is YourMac's own artwork (AppIcon marks its svg with data-look; a
+ * Windows app's icon does not), which tells a built-in copy from a real app
+ * of the same name.
+ */
+async function spotlightRows(overlay, q) {
+  await overlay.fill(SPOTLIGHT_FIELD, q, { timeout: 3000 });
+  return until(`Spotlight results for "${q}"`, () =>
+    overlay.evaluate(([sel, query]) => {
+      const field = document.querySelector(sel);
+      if (!field || field.value !== query) return null;
+      const rows = [];
+      let group = '';
+      for (const block of document.querySelectorAll('[data-testid="spotlight"] .sp-list > div')) {
+        const header = block.querySelector('.sp-group');
+        if (header) group = header.textContent.trim();
+        const row = block.querySelector('.sp-row');
+        if (!row) continue;
+        rows.push({ group, title: (row.querySelector('.sp-title')?.textContent || '').trim(), builtIn: !!row.querySelector('.sp-icon svg[data-look]') });
+      }
+      // The web search row is always there once the query is.
+      return rows.length ? rows : null;
+    }, [SPOTLIGHT_FIELD, q]), 3000, 60);
+}
+const topHit = (rows) => (rows[0] && rows[0].group === 'Top Hit' ? rows[0] : null);
+const appRow = (r) => r.group === 'Top Hit' || r.group === 'Applications';
+
 // ----------------------------------------------------------------- checks
 
 async function main() {
@@ -627,14 +810,17 @@ async function main() {
   await screenshot('01-desktop');
 
   // ---- a YourMac app is a real window
+  // On Windows File Explorer stands in for Finder, so the YourMac window there
+  // is YourMac Settings, opened the way the menu bar's logo menu does.
+  // (finderName keeps its name: it is "the YourMac window" in the checks below.)
   let finderName = null;
-  await check('Finder opens from the Dock as its own native window', async () => {
-    const dock = await surface('dock');
-    if (IS_WIN) await osClick(dock, '.dock-item[data-key="app:finder"]');
-    else await dock.click('.dock-item[data-key="app:finder"]');
-    const p = await until('a Finder window', async () => {
+  const ownApp = IS_WIN ? 'settings' : 'finder';
+  await check(IS_WIN ? 'YourMac Settings opens as its own native window' : 'Finder opens from the Dock as its own native window', async () => {
+    if (IS_WIN) await H(() => window.__yourmacDebug.system.getState().launch('settings'));
+    else await (await surface('dock')).click('.dock-item[data-key="app:finder"]');
+    const p = await until(`a ${ownApp} window`, async () => {
       for (const x of await pages()) {
-        if (x.name.startsWith('win:') && (await x.page.evaluate(() => !!document.querySelector('[data-testid="finder"]')).catch(() => false))) return x;
+        if (x.name.startsWith('win:') && (await x.page.evaluate((id) => !!document.querySelector(`[data-testid="${id}"]`), ownApp).catch(() => false))) return x;
       }
       return null;
     }, 10000);
@@ -820,6 +1006,253 @@ async function main() {
       return w && !w.minimized;
     }, 5000);
     return 'minimized and restored';
+  }, { windowsOnly: true });
+
+  // ---- the real Windows apps stand in for YourMac's own copies
+  // After the checks above, so the windows these open and close cannot change
+  // what those checks expect; before the idle check, which waits 15 s first.
+  let apps = [];
+  await check('the app list has the real Windows apps, Store apps included', async () => {
+    const t0 = Date.now();
+    const list = await withTimeout(H(() => window.yourmac.apps.list()), 30000, 'apps.list()');
+    const listMs = Date.now() - t0;
+    if (!Array.isArray(list)) throw new Error(`apps.list() returned ${JSON.stringify(list).slice(0, 300)}`);
+    apps = list;
+    const kinds = {};
+    for (const a of list) kinds[a.kind || 'none'] = (kinds[a.kind || 'none'] || 0) + 1;
+    const explorer = list.find(isExplorerApp);
+    const edge = list.find(isEdgeApp);
+    const detail = {
+      count: list.length,
+      kinds,
+      helper: await helperAppsList(),
+      listCallMs: listMs,
+      inStore: await store(`d.system.getState().externalApps.length`),
+      defaultBrowser: await H(() => window.yourmac.system.defaultBrowser()).catch((e) => `failed: ${e.message}`),
+      explorer: explorer || null,
+      edge: edge || null,
+      first80: list.slice(0, 80).map((a) => a.name),
+    };
+    const problems = [];
+    if (list.length < 20) problems.push(`only ${list.length} apps`);
+    if (!kinds.packaged) problems.push('no packaged (Store) app');
+    if (!explorer) problems.push('no File Explorer (aumid Microsoft.Windows.Explorer or explorer.exe)');
+    if (!edge) problems.push('no Microsoft Edge');
+    if (problems.length) throw new Error(`${problems.join('; ')}\n${JSON.stringify(detail)}`);
+    return detail;
+  }, { windowsOnly: true });
+
+  await check('app icons load sharp (at least 128 px)', async () => {
+    if (!apps.length) skip('no app list');
+    const picks = [];
+    const missing = [];
+    const add = (why, a) => {
+      if (!a) missing.push(why);
+      else if (!picks.some((p) => p.target === a.target)) picks.push({ why, name: a.name, target: a.target, url: a.icon || '' });
+    };
+    add('Edge', apps.find(isEdgeApp));
+    add('File Explorer', apps.find(isExplorerApp));
+    add('Notepad', byName(apps, 'Notepad'));
+    add('Settings', byAumid(apps, SETTINGS_AUMID));
+    add('a Store app', apps.find((a) => a.kind === 'packaged' && !picks.some((p) => p.target === a.target)));
+    if (!picks.length) throw new Error(`none of the apps to check is installed: ${missing.join(', ')}`);
+    const icons = await H(
+      (list) =>
+        Promise.all(
+          list.map(
+            (p) =>
+              new Promise((resolve) => {
+                const t0 = performance.now();
+                const img = new Image();
+                let timer = 0;
+                const done = (extra) => {
+                  clearTimeout(timer);
+                  resolve({ why: p.why, name: p.name, width: img.naturalWidth, height: img.naturalHeight, ms: Math.round(performance.now() - t0), url: p.url.slice(0, 60), ...extra });
+                };
+                if (!p.url) return done({ error: 'no icon URL' });
+                timer = setTimeout(() => done({ error: 'no answer within 15 s' }), 15000);
+                img.onerror = () => done({ error: 'failed to load' });
+                img.onload = async () => {
+                  // A blank square would also be 256 px wide: count the pixels that are drawn.
+                  // The icon scheme answers with CORS headers, so it can be read back; if not, that is only noted.
+                  let drawn;
+                  try {
+                    const bmp = await createImageBitmap(await (await fetch(p.url)).blob());
+                    const ctx = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d');
+                    ctx.drawImage(bmp, 0, 0);
+                    const px = ctx.getImageData(0, 0, bmp.width, bmp.height).data;
+                    drawn = 0;
+                    for (let i = 3; i < px.length; i += 4) if (px[i] > 16) drawn++;
+                  } catch (e) {
+                    drawn = `not readable: ${e.message}`;
+                  }
+                  done({ drawnPixels: drawn });
+                };
+                img.src = p.url;
+              }),
+          ),
+        ),
+      picks,
+    );
+    const bad = icons.filter((i) => i.error || i.width < 128 || i.height < 128 || i.drawnPixels === 0);
+    if (bad.length) throw new Error(`${bad.length} of ${icons.length} icons are missing, small or blank: ${JSON.stringify(bad)}\nall: ${JSON.stringify(icons)}\nnot installed: ${missing.join(', ') || 'none'}`);
+    return { icons: icons.map((i) => `${i.name}: ${i.width}x${i.height}, ${i.ms} ms, drawn ${i.drawnPixels}`), notInstalled: missing };
+  }, { windowsOnly: true });
+
+  await check('Spotlight puts the real Windows app first (Top Hit)', async () => {
+    if (!apps.length) skip('no app list');
+    const cases = [];
+    const skipped = [];
+    for (const [q, want, alsoOk] of TOP_HITS) {
+      const present = want.filter((n) => byName(apps, n));
+      if (present.length) cases.push({ q, want: present, alsoOk });
+      else skipped.push(`"${q}": no ${want.join(' / ')}`);
+    }
+    // Ten more by exact name, one of each name, picked the same way on every run.
+    const seen = new Set();
+    const pool = [...apps]
+      .filter((a) => /[\p{L}\p{N}]/u.test(a.name) && !seen.has(lower(a.name)) && seen.add(lower(a.name)))
+      .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    for (const a of sample(pool, 10, 0x5eed)) cases.push({ q: a.name.trim(), want: [a.name], random: true });
+    const results = await withSpotlight('07-top-hits', async (overlay) => {
+      const out = [];
+      for (const c of cases) {
+        const rows = await spotlightRows(overlay, c.q);
+        const top = topHit(rows);
+        const ok = !!top && (c.want.some((n) => sameName(n, top.title)) || (!!c.alsoOk && c.alsoOk.test(top.title)));
+        out.push({ q: c.q, top: top ? top.title : null, ok, ...(ok ? {} : { want: c.want, rows: rows.slice(0, 4) }), ...(c.random ? { random: true } : {}) });
+      }
+      return out;
+    });
+    const wrong = results.filter((r) => !r.ok);
+    const lines = results.map((r) => `${r.ok ? 'ok' : 'WRONG'} "${r.q}" -> ${r.top}`);
+    if (wrong.length) throw new Error(`${wrong.length} of ${results.length} Top Hits are wrong: ${JSON.stringify(wrong)}\nall: ${JSON.stringify(lines)}\nskipped: ${JSON.stringify(skipped)}`);
+    return { queries: results.length, results: lines, skipped };
+  }, { windowsOnly: true });
+
+  const replaced = replacedNow(apps);
+  await check('Spotlight lists no built-in copy of an installed Windows app ("finder" finds File Explorer)', async () => {
+    if (!apps.length) skip('no app list');
+    const found = await withSpotlight('07-finder', async (overlay) => {
+      // YourMac Settings always stays; if it does not read as built in, the
+      // data-look test below cannot tell the copies apart either.
+      const control = (await spotlightRows(overlay, 'YourMac Settings')).find((r) => appRow(r) && r.title === 'YourMac Settings');
+      if (!control || !control.builtIn) throw new Error(`cannot tell built-in rows apart: "YourMac Settings" reads as ${JSON.stringify(control)}`);
+      const finderRows = await spotlightRows(overlay, 'finder');
+      await screenshot('07-spotlight-finder');
+      const out = { finder: finderRows.slice(0, 6), copies: [] };
+      for (const [name] of replaced) {
+        const rows = name === 'Finder' ? finderRows : await spotlightRows(overlay, name);
+        for (const r of rows) if (appRow(r) && r.builtIn && r.title === name) out.copies.push({ query: name, row: r });
+      }
+      return out;
+    });
+    const top = topHit(found.finder);
+    const problems = [];
+    if (found.copies.length) problems.push(`built-in copies listed: ${JSON.stringify(found.copies)}`);
+    if (found.finder.some((r) => appRow(r) && r.title === 'Finder')) problems.push('"finder" lists a Finder app');
+    if (!top || top.title !== 'File Explorer' || top.builtIn) problems.push(`the Top Hit for "finder" is ${JSON.stringify(top)}, not File Explorer`);
+    if (problems.length) throw new Error(`${problems.join('; ')}\n"finder" rows: ${JSON.stringify(found.finder)}\nreplaced: ${JSON.stringify(replaced)}`);
+    return { finderTopHit: top.title, checked: replaced.map(([name, by]) => `${name} (by ${by})`) };
+  }, { windowsOnly: true });
+
+  await check('Launchpad lists the real apps, not YourMac’s copies of them', async () => {
+    if (!apps.length) skip('no app list');
+    const want = await store(`d.system.getState().externalApps.length`);
+    await store(`d.system.getState().setOverlay('launchpad')`);
+    let tiles;
+    try {
+      const overlay = await surface('overlay');
+      tiles = await until(`Launchpad tiles for all ${want} Windows apps`, async () => {
+        const t = await overlay.evaluate(() =>
+          [...document.querySelectorAll('[data-testid="launchpad"] .lp-tile')].map((el) => ({
+            name: (el.querySelector('.lp-name')?.textContent || '').trim(),
+            builtIn: !!el.querySelector('.lp-icon svg[data-look]'),
+          })),
+        );
+        return t.filter((x) => !x.builtIn).length >= want && t;
+      }, 8000);
+      await sleep(300);
+      await screenshot('08-launchpad-real-apps');
+    } finally {
+      await store(`d.system.getState().setOverlay(null)`).catch(() => undefined);
+      await until('Launchpad to close', () => store(`d.system.getState().overlay === null`), 4000).catch(() => undefined);
+    }
+    const builtIn = tiles.filter((t) => t.builtIn).map((t) => t.name);
+    const problems = [];
+    if (!builtIn.includes('YourMac Settings')) problems.push(`cannot tell built-in tiles apart: no built-in "YourMac Settings" among ${JSON.stringify(builtIn)}`);
+    const copies = replaced.filter(([name]) => builtIn.includes(name)).map(([name, by]) => `${name} (replaced by ${by})`);
+    if (copies.length) problems.push(`built-in copies shown: ${copies.join(', ')}`);
+    if (!tiles.some((t) => !t.builtIn && t.name === 'File Explorer')) problems.push('no File Explorer tile');
+    if (problems.length) throw new Error(`${problems.join('; ')}\nbuilt-in tiles: ${JSON.stringify(builtIn)}\ntiles: ${tiles.length}`);
+    // Built-in copies that stay because nothing installed replaces them (Camera on Windows Server, say).
+    return { tiles: tiles.length, windowsApps: tiles.length - builtIn.length, builtIn };
+  }, { windowsOnly: true });
+
+  await check('the Dock starts with File Explorer, and clicking it opens File Explorer', async () => {
+    await store(`d.system.getState().setOverlay(null)`);
+    const dock = await surface('dock');
+    const first = await until('the first Dock item', () =>
+      dock.evaluate(() => {
+        const el = document.querySelector('.dock-item');
+        return el && { key: el.getAttribute('data-key'), label: (el.querySelector('.dock-label')?.textContent || '').trim() };
+      }), 5000);
+    const pinned = await store(`d.settings.getState().dockPinned`);
+    if (first.label !== 'File Explorer') throw new Error(`the first Dock item is ${JSON.stringify(first)}; pinned: ${JSON.stringify(pinned)}`);
+    const explorerWindows = async () => (await trackedWindows()).filter((w) => w.className === 'CabinetWClass');
+    const before = new Set((await explorerWindows()).map((w) => w.hwnd));
+    await osClick(dock, dockSel(first.key));
+    const t0 = Date.now();
+    const got = await until('a File Explorer window', async () => {
+      const fresh = (await explorerWindows()).filter((w) => !before.has(w.hwnd));
+      if (fresh.length) return { fresh };
+      // One was open already: the Dock brings it forward instead.
+      const front = await store(`d.external.getState().front`);
+      return before.has(front) ? { broughtForward: front } : null;
+    }, 15000);
+    const ms = Date.now() - t0;
+    const closed = [];
+    for (const w of got.fresh || []) closed.push(await closeTracked(w.hwnd));
+    return { first, pinned, opened: got.fresh ? got.fresh.map(brief) : got, afterMs: ms, closed };
+  }, { windowsOnly: true });
+
+  await check('an app that is not running opens from Spotlight by its app id (AUMID)', async () => {
+    if (!apps.length) skip('no app list');
+    const windows = await trackedWindows();
+    const candidates = [...LAUNCH_PACKAGED.map((id) => byAumid(apps, id)), ...LAUNCH_DESKTOP.map((n) => byName(apps, n))].filter(Boolean);
+    const app = candidates.find((a) => !windows.some((w) => windowOf(w, a)));
+    if (!app) skip(`no candidate is installed and closed: ${JSON.stringify(candidates.map((a) => a.name))}`);
+    const before = new Set(windows.map((w) => w.hwnd));
+    const overlay = await openSpotlight();
+    let via = 'a real Enter';
+    try {
+      const rows = await spotlightRows(overlay, app.name);
+      const top = topHit(rows);
+      // A built-in copy of the same name would open the real app through YourMac's redirect, not by its app id.
+      if (!top || top.builtIn || !sameName(top.title, app.name)) throw new Error(`the Top Hit for "${app.name}" is ${JSON.stringify(top)}; rows: ${JSON.stringify(rows.slice(0, 4))}`);
+      await input.chord('enter');
+      const closed = await until('Spotlight to open the Top Hit', () => store(`d.system.getState().overlay === null`), 3000).then(() => true, () => false);
+      if (!closed) {
+        // Key routing has its own checks above; this one is about the launch.
+        via = `Enter sent to the page (the real one did not reach Spotlight; keys: ${JSON.stringify(keysSeen(4))})`;
+        await overlay.press(SPOTLIGHT_FIELD, 'Enter', { timeout: 3000 });
+        await until('Spotlight to open the Top Hit', () => store(`d.system.getState().overlay === null`), 3000);
+      }
+    } catch (err) {
+      await store(`d.system.getState().setOverlay(null)`).catch(() => undefined);
+      throw err;
+    }
+    const t0 = Date.now();
+    let w;
+    try {
+      w = await until(`a window of ${app.name}`, async () => (await trackedWindows()).find((x) => !before.has(x.hwnd) && windowOf(x, app)), 20000, 250);
+    } catch (err) {
+      const fresh = (await trackedWindows()).filter((x) => !before.has(x.hwnd)).map(brief);
+      throw new Error(`${err.message}\napp: ${JSON.stringify(app)}\nvia: ${via}\nnew windows: ${JSON.stringify(fresh)}`);
+    }
+    const ms = Date.now() - t0;
+    const closed = await closeTracked(w.hwnd);
+    return { app: { name: app.name, aumid: app.aumid, kind: app.kind }, window: brief(w), appearedAfterMs: ms, via, closed };
   }, { windowsOnly: true });
 
   await check('idle CPU and memory', async () => {

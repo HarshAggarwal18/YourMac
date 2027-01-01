@@ -1,4 +1,4 @@
-import { useId, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { useAccentHex, useTheme } from '../shell/theme';
 import { useSettings } from '../system/settings';
 import { hexToHsl, mix, type IconStyle } from '../system/themes';
@@ -558,6 +558,9 @@ export function FileIcon({ size = 64, ext = '' }: { size?: number; ext?: string 
 
 /** A host-OS program icon framed on a neutral tile so the Dock stays uniform. */
 export function NativeAppIcon({ src, size = 64 }: { src?: string; size?: number }) {
+  // An icon Windows could not draw answers 404: show the plain placeholder instead.
+  const [failed, setFailed] = useState<string | null>(null);
+  const shown = src && src !== failed ? src : undefined;
   const uid = useId().replace(/:/g, '');
   const pid = (s: string) => `${uid}-${s}`;
   const look = useLook();
@@ -576,8 +579,17 @@ export function NativeAppIcon({ src, size = 64 }: { src?: string; size?: number 
       </defs>
       <path d={TILE} fill={`url(#${pid('g')})`} filter={`url(#${pid('s')})`} />
       <path d={TILE} fill="none" stroke="rgba(0,0,0,.1)" strokeWidth=".5" />
-      {src ? (
-        <image href={src} x="26" y="25" width="48" height="48" preserveAspectRatio="xMidYMid meet" filter={paint.mono ? `url(#${pid('mono')})` : undefined} />
+      {shown ? (
+        <image
+          href={shown}
+          x="26"
+          y="25"
+          width="48"
+          height="48"
+          preserveAspectRatio="xMidYMid meet"
+          filter={paint.mono ? `url(#${pid('mono')})` : undefined}
+          onError={() => setFailed(shown)}
+        />
       ) : (
         <rect x="32" y="31" width="36" height="36" rx="8" fill={paint.mono ? paint.mono : '#c7c7cc'} opacity={paint.mono ? 0.6 : 1} />
       )}

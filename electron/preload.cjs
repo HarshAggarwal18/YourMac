@@ -57,6 +57,12 @@ if (config) {
     apps: {
       list: call('apps:list'),
       launch: call('apps:launch'),
+      // The installed apps changed (the main process refreshes its list in the background).
+      onChanged: (cb) => {
+        const listener = (_event, list) => cb(list);
+        ipcRenderer.on('apps:changed', listener);
+        return () => ipcRenderer.removeListener('apps:changed', listener);
+      },
     },
     shell: {
       openPath: call('shell:openPath'),
@@ -77,6 +83,7 @@ if (config) {
       endProcess: call('system:endProcess'),
       setBrightness: call('system:setBrightness'),
       openSettings: call('system:openSettings'),
+      defaultBrowser: call('system:defaultBrowser'),
     },
     window: {
       quit: call('window:quit'),

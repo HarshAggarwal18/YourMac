@@ -7,11 +7,26 @@ import type { FsEntry, SpecialDirs, Volume } from './fs/types';
 
 export interface ExternalApp {
   name: string;
-  /** Path of the shortcut or executable. */
+  /**
+   * What native.apps.launch takes: "shell:AppsFolder\<aumid>" for an entry of
+   * Windows' Apps folder, else the absolute path of a shortcut or program.
+   */
   target: string;
+  /** A URL for <img src>. Apps folder icons are drawn on first request and cached on disk. */
   icon?: string;
-  /** The program the shortcut starts (Windows), to match running windows to apps. */
+  /** The program it starts, when known, to match running windows to apps. */
   exe?: string;
+  /** The Windows app id (AppUserModelID), for Apps folder entries. */
+  aumid?: string;
+  /** Store package, desktop program, browser-installed web app, or a Start Menu shortcut. */
+  kind?: 'packaged' | 'desktop' | 'web' | 'other' | 'shortcut';
+}
+
+/** The browser Windows opens https links with (from the registry). */
+export interface DefaultBrowser {
+  progId: string;
+  exe: string | null;
+  aumid: string | null;
 }
 
 export interface SystemInfo {
@@ -134,7 +149,10 @@ export interface NativeBridge {
   };
   apps: {
     list(): Promise<ExternalApp[]>;
+    /** Accepts an ExternalApp target, "shell:AppsFolder" (the folder itself) or "ms-settings:<page>". */
     launch(target: string): Promise<string>;
+    /** The installed apps changed; receives the new list. */
+    onChanged(cb: (apps: ExternalApp[]) => void): () => void;
   };
   shell: {
     openPath(path: string): Promise<string>;
@@ -152,6 +170,8 @@ export interface NativeBridge {
     endProcess(pid: number): Promise<boolean>;
     setBrightness(value: number): Promise<boolean>;
     openSettings(page: string): Promise<void>;
+    /** Resolves null outside Windows or when Windows has no https handler on record. */
+    defaultBrowser(): Promise<DefaultBrowser | null>;
   };
   window: {
     quit(): Promise<void>;
@@ -171,3 +191,5 @@ export const native: NativeBridge | null = typeof window !== 'undefined' ? (wind
 export const isDesktopApp = native !== null;
 /** YourMac is the Windows desktop: every window is a real native window. */
 export const isShellMode = native?.mode === 'shell' && !!native.desktop;
+/** The desktop app on Windows (classic or shell mode): the person's real apps stand in for YourMac's copies. */
+export const isWindowsApp = native?.platform === 'win32';

@@ -42,7 +42,7 @@ export interface ExtApp {
   exe: string;
   /** Windows of the app, most recently active first. */
   windows: ExternalWindowInfo[];
-  /** The Start Menu entry it was matched to, if any. */
+  /** The installed app (from native.apps.list) it was matched to, if any. Pins, names and icons come from it. */
   shortcut?: ExternalApp;
 }
 
@@ -50,13 +50,40 @@ export const appKeyOf = (w: Pick<ExternalWindowInfo, 'aumid' | 'exe' | 'pid'>) =
 
 const base = (p: string) => p.split(/[\\/]/).pop() ?? p;
 
-function shortcutFor(w: ExternalWindowInfo, apps: ExternalApp[]): ExternalApp | undefined {
-  const exe = w.exe.toLowerCase();
-  if (!exe) return;
-  return apps.find((a) => a.exe && a.exe.toLowerCase() === exe) ?? apps.find((a) => a.exe && base(a.exe).toLowerCase() === base(exe));
+/** "Name_<13-character publisher id>!App" -> the two parts of a Store package family. */
+function packageFamily(aumid: string | undefined): { name: string; publisher: string } | null {
+  const m = aumid ? /^([^_!\\]+)_([a-z0-9]{13})!/i.exec(aumid) : null;
+  return m ? { name: m[1].toLowerCase(), publisher: m[2].toLowerCase() } : null;
 }
 
-/** A readable app name: the Start Menu name, else the window or program name. */
+/**
+ * The installed app a window belongs to. By app id first (Store apps and
+ * programs that set one), then the exact program path, then the Store package
+ * folder the program runs from (packaged desktop apps such as Windows Terminal
+ * rarely tag their windows), then the program's file name.
+ */
+export function matchInstalledApp(w: Pick<ExternalWindowInfo, 'aumid' | 'exe'>, apps: readonly ExternalApp[]): ExternalApp | undefined {
+  const id = w.aumid?.toLowerCase();
+  if (id) {
+    const hit = apps.find((a) => a.aumid && a.aumid.toLowerCase() === id);
+    if (hit) return hit;
+  }
+  const exe = w.exe.toLowerCase();
+  if (!exe) return;
+  const byPath = apps.find((a) => a.exe && a.exe.toLowerCase() === exe);
+  if (byPath) return byPath;
+  // Packages install to ...\WindowsApps\<Name>_<version>_<arch>_<resource>_<publisher>\.
+  const folders = exe.split(/[\\/]/).slice(0, -1);
+  const packaged = apps.find((a) => {
+    const fam = a.kind === 'packaged' || !a.kind ? packageFamily(a.aumid) : null;
+    return !!fam && folders.some((f) => f.startsWith(`${fam.name}_`) && f.endsWith(`_${fam.publisher}`));
+  });
+  if (packaged) return packaged;
+  const file = base(exe);
+  return apps.find((a) => a.exe && base(a.exe).toLowerCase() === file && a.kind !== 'web');
+}
+
+/** A readable app name: the installed app's name, else the window or program name. */
 export function appNameOf(w: ExternalWindowInfo, shortcut?: ExternalApp): string {
   if (shortcut) return shortcut.name;
   const file = base(w.exe).replace(/\.exe$/i, '');
@@ -73,7 +100,7 @@ export function groupApps(windows: Record<number, ExternalWindowInfo>, mru: numb
     const key = appKeyOf(w);
     let app = byKey.get(key);
     if (!app) {
-      const shortcut = shortcutFor(w, shortcuts);
+      const shortcut = matchInstalledApp(w, shortcuts);
       app = { key, name: appNameOf(w, shortcut), exe: w.exe, windows: [], shortcut };
       byKey.set(key, app);
     }

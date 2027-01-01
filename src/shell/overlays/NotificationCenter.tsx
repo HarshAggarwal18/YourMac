@@ -6,6 +6,7 @@ import { AppIcon } from '../../icons/AppIcon';
 import { formatSize } from '../../system/fs/types';
 import { useBattery } from '../../system/hooks';
 import { native } from '../../system/native';
+import { isReplaced, useRealApps } from '../../system/realApps';
 import { sys, useSystem } from '../../system/store';
 import { forEachSurface } from '../../system/surface';
 import { relTime } from '../Hosts';
@@ -19,8 +20,19 @@ export function NotificationCenter() {
   return <Panel closing={closing} />;
 }
 
+// The sample reminders a new browser profile starts with (apps/reminders/store.ts).
+// They are demo content, not the person's, so the desktop app never shows them here.
+const SAMPLE_REMINDERS = new Set(['r1', 'r2', 'r3']);
+
 function Panel({ closing }: { closing: boolean }) {
   const notices = useSystem((s) => s.notices);
+  // In the Windows desktop app a real app may replace the built-in Calendar or
+  // Reminders; their widgets then have no data of the person's to show.
+  useRealApps((s) => s.loaded);
+  useRealApps((s) => s.browser);
+  useSystem((s) => s.externalApps);
+  const calendarReplaced = isReplaced('calendar');
+  const remindersReplaced = isReplaced('reminders');
   useEffect(() => {
     const close = (e: PointerEvent) => {
       if (!(e.target as HTMLElement).closest('.notif-center, [data-testid="clock"]')) sys().setOverlay(null);
@@ -74,18 +86,19 @@ function Panel({ closing }: { closing: boolean }) {
         </div>
       )}
       <div className="nc-widgets">
-        <CalendarWidget />
+        <CalendarWidget showEvents={!calendarReplaced} />
         <div className="nc-row">
           <ClockWidget />
           <BatteryWidget />
         </div>
-        <RemindersWidget />
+        {!remindersReplaced && <RemindersWidget />}
       </div>
     </div>
   );
 }
 
-function CalendarWidget() {
+/** Today and the month. Events come from the built-in Calendar, so they are left out when a real app replaces it. */
+function CalendarWidget({ showEvents }: { showEvents: boolean }) {
   const events = useCalendar((s) => s.events);
   const now = new Date(useNow(60_000));
   const first = new Date(now.getFullYear(), now.getMonth(), 1);
@@ -100,15 +113,17 @@ function CalendarWidget() {
       <div className="wc-left">
         <div className="wc-day">{now.toLocaleDateString(undefined, { weekday: 'long' }).toUpperCase()}</div>
         <div className="wc-num">{now.getDate()}</div>
-        <div className="wc-events">
-          {upcoming.length === 0 && <div className="muted">No upcoming events</div>}
-          {upcoming.map((e) => (
-            <div key={e.id} className="wc-event" style={{ borderColor: CALENDARS[e.calendar]?.color }}>
-              <b>{e.title}</b>
-              <span>{e.date === ymd(now) ? (e.start ?? 'All day') : new Date(e.date + 'T00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</span>
-            </div>
-          ))}
-        </div>
+        {showEvents && (
+          <div className="wc-events">
+            {upcoming.length === 0 && <div className="muted">No upcoming events</div>}
+            {upcoming.map((e) => (
+              <div key={e.id} className="wc-event" style={{ borderColor: CALENDARS[e.calendar]?.color }}>
+                <b>{e.title}</b>
+                <span>{e.date === ymd(now) ? (e.start ?? 'All day') : new Date(e.date + 'T00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</span>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
       <div className="wc-month">
         <div className="wc-month-name">{now.toLocaleDateString(undefined, { month: 'long' }).toUpperCase()}</div>
@@ -192,7 +207,8 @@ function StorageWidget() {
 }
 
 function RemindersWidget() {
-  const items = useReminders((s) => s.items);
+  const all = useReminders((s) => s.items);
+  const items = native ? all.filter((i) => !SAMPLE_REMINDERS.has(i.id)) : all;
   const update = useReminders((s) => s.update);
   const open = items.filter((i) => !i.done).slice(0, 4);
   return (

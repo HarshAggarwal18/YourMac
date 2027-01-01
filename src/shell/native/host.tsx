@@ -20,6 +20,7 @@ import { forgetDocument, openNativeWindow } from './open';
 import { DesktopSurface, DockSurface, dockWindowBounds, MENUBAR_HEIGHT, MenubarSurface, OverlaySurface } from './surfaces';
 import { startWindowManager } from './windows';
 import { installKeyboard } from '../../system/keyboard';
+import { startNativeIntegration } from '../../system/integration';
 
 const desktop = () => native!.desktop!;
 
@@ -140,6 +141,9 @@ async function start(): Promise<() => void> {
   useSystem.getState().setPhase('desktop');
 
   const offs: (() => void)[] = [];
+  // The installed apps (Dock, Launchpad, Spotlight, the real apps that replace
+  // built-in copies) and the user name. Screenshots are this host's own.
+  offs.push(startNativeIntegration({ screenshots: false }));
   offs.push(
     desktop().onEvent((evt: DesktopEvent) => {
       if (evt.type === 'displays') void syncDisplays(evt.displays);

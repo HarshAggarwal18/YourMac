@@ -1,4 +1,5 @@
 import { get, set } from 'idb-keyval';
+import { isInternalAppShown } from '../../apps/availability';
 import { APPS } from '../../apps/registry';
 import { native } from '../native';
 import { MemoryFs, type Node } from './memory';
@@ -31,8 +32,9 @@ export function setExternalApps(entries: FsEntry[]) {
   emit('/Applications/x');
 }
 
+/** YourMac's own apps, less the ones a real Windows app replaces in the desktop app. */
 function builtinApps(): FsEntry[] {
-  return APPS.filter((a) => !a.hidden).map((a) => ({
+  return APPS.filter((a) => isInternalAppShown(a.id)).map((a) => ({
     name: a.name,
     path: `/Applications/${a.name}.app`,
     kind: 'file' as const,

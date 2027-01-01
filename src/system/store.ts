@@ -94,6 +94,23 @@ const uid = (prefix: string) => `${prefix}-${(++seq).toString(36)}${Math.random(
 export const screenSize = () => ({ w: window.innerWidth, h: window.innerHeight });
 
 /**
+ * In the Windows desktop app the person's real apps replace some built-in
+ * copies (Finder is File Explorer, and so on). Every launch goes through here,
+ * so desktop icons, menus, the Dock and notifications all open the real app.
+ * See src/system/realApps.ts.
+ */
+export interface LaunchRedirect {
+  /** Whether launching a built-in app (with these props) goes to the real app instead. */
+  replaces(appId: string, props?: Record<string, unknown>): boolean;
+  /** Opens the real app (and any file, folder or URL in props) instead. */
+  open(appId: string, props: Record<string, unknown>): void;
+}
+let launchRedirect: LaunchRedirect | null = null;
+export function setLaunchRedirect(r: LaunchRedirect | null) {
+  launchRedirect = r;
+}
+
+/**
  * In shell mode windows live on real displays, and Windows already keeps the
  * menu bar and Dock out of each display's work area; the shell sets this.
  */
@@ -142,6 +159,10 @@ export const useSystem = create<SystemState>()((set, get) => ({
   launch(appId, props = {}) {
     const def = appFor(appId);
     if (!def) return;
+    if (launchRedirect?.replaces(appId, props)) {
+      launchRedirect.open(appId, props);
+      return;
+    }
     if (def.overlay) {
       get().toggleOverlay(def.overlay);
       return;
@@ -167,6 +188,10 @@ export const useSystem = create<SystemState>()((set, get) => ({
   openWindow(appId, props = {}) {
     const def = appFor(appId);
     if (!def || !def.load) return;
+    if (launchRedirect?.replaces(appId, props)) {
+      launchRedirect.open(appId, props);
+      return;
+    }
     const area = currentWorkArea();
     const { windows, currentSpace } = get();
     const w = Math.min(def.size.w, area.w - 40);
@@ -539,13 +564,13 @@ export function activeAppId(s: Pick<SystemState, 'focusedId' | 'windows'>): stri
   return w ? w.appId : 'finder';
 }
 
-/** Running apps, most recently used first. Finder is always running. */
+/** Running apps, most recently used first. Finder is always running, unless File Explorer stands in for it. */
 export function runningApps(s: Pick<SystemState, 'order' | 'windows'>): string[] {
   const seen: string[] = [];
   for (let i = s.order.length - 1; i >= 0; i--) {
     const w = s.windows[s.order[i]];
     if (w && live(w) && !seen.includes(w.appId)) seen.push(w.appId);
   }
-  if (!seen.includes('finder')) seen.push('finder');
+  if (!seen.includes('finder') && !launchRedirect?.replaces('finder')) seen.push('finder');
   return seen;
 }

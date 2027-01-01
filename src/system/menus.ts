@@ -226,6 +226,12 @@ function helpMenu(appId: string): MenuDef {
       {
         label: 'Keyboard Shortcuts',
         action: () => {
+          // The shortcuts file is part of the browser build's sample files; the
+          // desktop app's Documents folder is the person's real one.
+          if (native) {
+            sys().launch('browser', { url: 'https://github.com/HarshAggarwal18/YourMac#keyboard-on-a-pc' });
+            return;
+          }
           void import('./fs').then(({ fs, paths }) =>
             sys().launch('textedit', { path: paths.join(fs.dirs.documents, 'Keyboard Shortcuts.md') }),
           );

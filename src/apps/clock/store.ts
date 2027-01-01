@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { isReplaced } from '../../system/realApps';
 import { useSettings } from '../../system/settings';
 import { sys } from '../../system/store';
 
@@ -108,6 +109,10 @@ export function startClockWatcher() {
   if (watching) return;
   watching = true;
   const check = () => {
+    // When Windows' Clock replaces this one (src/system/realApps.ts), no window
+    // shows these alarms, so nobody could stop one that rang: they stay saved
+    // but do not ring.
+    if (isReplaced('clock')) return;
     const now = new Date();
     const st = useClock.getState();
     const minuteKey = `${now.toDateString()} ${hm(now)}`;

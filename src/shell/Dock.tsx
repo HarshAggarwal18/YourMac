@@ -1,8 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { isInternalAppShown } from '../apps/availability';
 import { appFor } from '../apps/registry';
 import { AppIcon, FileIcon, FolderIcon, NativeAppIcon } from '../icons/AppIcon';
 import { fs, onFsChange, paths, type FsEntry } from '../system/fs';
-import { isShellMode, native } from '../system/native';
+import { isShellMode, isWindowsApp, native } from '../system/native';
+import { useRealApps } from '../system/realApps';
 import { useSettings } from '../system/settings';
 import { runningApps, sys, useSystem } from '../system/store';
 import { fromScreen, toScreen, useSurfaceWindow, winOf } from '../system/surface';
@@ -24,6 +26,11 @@ type DockItem =
   | { kind: 'trash'; key: string };
 
 const PAD = 4;
+
+/** Starts a Windows app from its Dock icon; a failure (uninstalled since) becomes a notification. */
+function launchExternal(target: string, name: string) {
+  native?.apps.launch(target).catch((err: Error) => sys().notify({ appId: 'finder', title: `“${name}” couldn’t be opened`, body: err.message }));
+}
 
 /** Magnification falloff: a raised cosine over `range` pixels either side. */
 export function magnify(distance: number, range: number): number {
@@ -47,6 +54,9 @@ export function Dock() {
   const overlay = useSystem((s) => s.overlay);
   const fullscreenActive = useSystem((s) => s.spaces.find((sp) => sp.id === s.currentSpace)?.fullscreenWindow);
   const externalApps = useSystem((s) => s.externalApps);
+  // Which built-in copies the person's real apps replace (Windows desktop app).
+  const realAppsLoaded = useRealApps((s) => s.loaded);
+  const defaultBrowser = useRealApps((s) => s.browser);
   // Other apps' windows (shell mode with the Windows helper; empty otherwise).
   const running3p = useExternalApps();
   const front3p = useExternal((s) => s.front);
@@ -64,17 +74,25 @@ export function Dock() {
   const vertical = position !== 'bottom';
 
   const items: DockItem[] = useMemo(() => {
-    const list: DockItem[] = pinned.filter((id) => appFor(id)).map((id) => ({ kind: 'app', key: `app:${id}`, appId: id, pinned: true }));
+    // Pinned items in the order the person put them, built-in and Windows apps alike.
+    const list: DockItem[] = [];
+    const byTarget = new Map(externalApps.map((a) => [a.target, a]));
+    const pinnedTargets = new Set<string>();
+    for (const p of pinned) {
+      if (p.startsWith('ext:')) {
+        const ext = byTarget.get(p.slice(4));
+        if (!ext) continue;
+        pinnedTargets.add(ext.target);
+        const app = running3p.find((r) => r.shortcut?.target === ext.target);
+        list.push({ kind: 'external', key: p, name: ext.name, target: ext.target, icon: ext.icon, app });
+      } else if (appFor(p) && isInternalAppShown(p)) {
+        list.push({ kind: 'app', key: `app:${p}`, appId: p, pinned: true });
+      }
+    }
     const extra = running.filter((id) => !pinned.includes(id) && appFor(id) && !appFor(id)?.hidden);
     if (extra.length && showRecents) {
       list.push({ kind: 'sep', key: 'sep-running' });
       for (const id of extra) list.push({ kind: 'app', key: `app:${id}`, appId: id, pinned: false });
-    }
-    const pinnedTargets = new Set<string>();
-    for (const ext of externalApps.filter((a) => pinned.includes(`ext:${a.target}`))) {
-      pinnedTargets.add(ext.target);
-      const app = running3p.find((r) => r.shortcut?.target === ext.target);
-      list.push({ kind: 'external', key: `ext:${ext.target}`, name: ext.name, target: ext.target, icon: ext.icon, app });
     }
     const others = running3p.filter((r) => !(r.shortcut && pinnedTargets.has(r.shortcut.target)));
     if (others.length) {
@@ -94,7 +112,8 @@ export function Dock() {
     }
     list.push({ kind: 'trash', key: 'trash' });
     return list;
-  }, [pinned, running, showRecents, windows, toIcon, externalApps, running3p]);
+    // realAppsLoaded and defaultBrowser change what isInternalAppShown answers.
+  }, [pinned, running, showRecents, windows, toIcon, externalApps, running3p, realAppsLoaded, defaultBrowser]);
 
   // Trash icon reflects whether the Trash has items.
   useEffect(() => {
@@ -285,7 +304,8 @@ export function Dock() {
             set.set({ dockPinned: pinnedItem ? set.dockPinned.filter((p) => p !== appId) : [...set.dockPinned, appId] });
           },
         },
-        { label: 'Show in Finder', action: () => s.launch('finder', { path: '/Applications' }) },
+        // Windows' Apps folder does not hold YourMac's own apps.
+        ...(isWindowsApp ? [] : [{ label: 'Show in Finder', action: () => s.launch('finder', { path: '/Applications' }) }]),
       ],
     });
     if (isRunning) {
@@ -308,7 +328,7 @@ export function Dock() {
     else if (it.kind === 'external' && it.app) menu = externalMenu(it.app, it.key);
     else if (it.kind === 'external')
       menu = [
-        { label: 'Open', action: () => void native?.apps.launch(it.target) },
+        { label: 'Open', action: () => launchExternal(it.target, it.name) },
         {
           label: 'Remove from Dock',
           action: () => useSettings.getState().set({ dockPinned: useSettings.getState().dockPinned.filter((p) => p !== it.key) }),
@@ -366,7 +386,9 @@ export function Dock() {
         const c = vertical ? r.top + r.height / 2 : r.left + r.width / 2;
         if (along > c) idx++;
       }
-      el.dataset.dropIndex = String(idx);
+      // Pins that are not drawn (an app that is not installed) keep their place
+      // in the list, so the drop is recorded as "before this pin".
+      el.dataset.dropBefore = siblings[idx]?.p ?? '';
     };
     const up = (ev: PointerEvent) => {
       el.removeEventListener('pointermove', move);
@@ -384,8 +406,8 @@ export function Dock() {
         return;
       }
       el.classList.remove('removing');
-      const idx = Number(el.dataset.dropIndex ?? list.length);
-      list.splice(idx, 0, id);
+      const before = list.indexOf(el.dataset.dropBefore ?? '');
+      list.splice(before < 0 ? list.length : before, 0, id);
       set.set({ dockPinned: list });
       // Swallow the click that follows a drag.
       el.addEventListener('click', (c) => c.stopPropagation(), { capture: true, once: true });
@@ -454,7 +476,7 @@ export function Dock() {
                   if (import.meta.env.DEV && isShellMode) console.info(`[dock] click ${it.key}`);
                   if (it.kind === 'app') clickApp(it.appId);
                   else if (it.kind === 'external' && it.app) void activateApp(it.app, clickMinimizes);
-                  else if (it.kind === 'external') void native?.apps.launch(it.target);
+                  else if (it.kind === 'external') launchExternal(it.target, it.name);
                   else if (it.kind === 'extapp') void activateApp(it.app, clickMinimizes);
                   else if (it.kind === 'extwin') void focusWindow(it.hwnd);
                   else if (it.kind === 'trash') sys().launch('finder', { path: fs.dirs.trash });
@@ -571,7 +593,7 @@ function Stack({ path, x, y, onClose }: { path: string; x: number; y: number; on
             sys().launch('finder', { path });
           }}
         >
-          Open in Finder
+          {isWindowsApp ? 'Open in File Explorer' : 'Open in Finder'}
         </button>
       </div>
     </div>

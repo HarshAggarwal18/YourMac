@@ -1,3 +1,4 @@
+import { isWindowsApp } from '../system/native';
 import type { AppDefinition } from '../system/types';
 
 export const APPS: AppDefinition[] = [
@@ -32,7 +33,8 @@ export const APPS: AppDefinition[] = [
   },
   {
     id: 'notes',
-    name: 'Notes',
+    // In the Windows app it is listed only while it holds the person's own data, next to the real app.
+    name: isWindowsApp ? 'YourMac Notes' : 'Notes',
     load: () => import('./notes'),
     background: 'transparent',
     titleBar: 'unified',
@@ -42,7 +44,8 @@ export const APPS: AppDefinition[] = [
   },
   {
     id: 'calendar',
-    name: 'Calendar',
+    // In the Windows app it is listed only while it holds the person's own data, next to the real app.
+    name: isWindowsApp ? 'YourMac Calendar' : 'Calendar',
     load: () => import('./calendar'),
     background: 'transparent',
     titleBar: 'unified',
@@ -53,7 +56,8 @@ export const APPS: AppDefinition[] = [
   },
   {
     id: 'reminders',
-    name: 'Reminders',
+    // In the Windows app it is listed only while it holds the person's own data, next to the real app.
+    name: isWindowsApp ? 'YourMac Reminders' : 'Reminders',
     load: () => import('./reminders'),
     background: 'transparent',
     titleBar: 'unified',
@@ -105,7 +109,8 @@ export const APPS: AppDefinition[] = [
   },
   {
     id: 'settings',
-    name: 'System Settings',
+    // On Windows "System Settings" means Windows' own Settings app; this one configures YourMac.
+    name: isWindowsApp ? 'YourMac Settings' : 'System Settings',
     load: () => import('./settings'),
     background: 'transparent',
     titleBar: 'unified',
@@ -136,7 +141,8 @@ export const APPS: AppDefinition[] = [
   },
   {
     id: 'clock',
-    name: 'Clock',
+    // In the Windows app it is listed only while it holds the person's own data, next to the real app.
+    name: isWindowsApp ? 'YourMac Clock' : 'Clock',
     load: () => import('./clock'),
     titleBar: 'unified',
     size: { w: 720, h: 500 },

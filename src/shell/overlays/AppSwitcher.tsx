@@ -31,7 +31,8 @@ export function AppSwitcher() {
         e.stopPropagation();
         const n = appsRef.current.length;
         if (s.overlay !== 'switcher') {
-          if (s.overlay) return;
+          // Nothing to switch to: on Windows File Explorer stands in for Finder, which is then not always running.
+          if (s.overlay || !n) return;
           s.setOverlay('switcher');
           setIndex(n > 1 ? (e.shiftKey ? n - 1 : 1) : 0);
         } else {
