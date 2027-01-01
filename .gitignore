@@ -15,3 +15,7 @@ playwright-report/
 # Native helper build output
 build/native/
 native/helper/target/
+
+# Output of tests/windows/shell-e2e.cjs
+shell-e2e/
+shell-e2e.jsonl
