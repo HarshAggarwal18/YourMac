@@ -693,7 +693,7 @@ handle('desktop:setMode', (_e, mode) => {
   if (enabled === (MODE === 'shell')) return false;
   if (enabled && !SHELL_AVAILABLE) throw new Error('Shell mode needs the Windows helper, which is missing from this build.');
   setTimeout(() => {
-    app.relaunch({ args: process.argv.slice(1).filter((a) => a !== '--classic' && a !== '--shell') });
+    app.relaunch({ args: process.argv.slice(1).filter((a) => a !== '--classic') });
     app.quit();
   }, 200);
   return true;
@@ -702,6 +702,15 @@ handle('desktop:seen', () => {
   fs.mkdirSync(path.dirname(SHELL_PREF), { recursive: true });
   fs.writeFileSync(SHELL_PREF, JSON.stringify({ ...shellPref(), seen: true }));
   return true;
+});
+
+// Open at sign-in: a per-user Run entry named "YourMac", which the uninstaller
+// removes. Only the installed app can register itself; a dev build answers null.
+const LOGIN_ITEM = { path: process.execPath, args: ['--autostart'], name: 'YourMac' };
+handle('desktop:autostart', (_e, on) => {
+  if (!app.isPackaged || !IS_WIN) return null;
+  if (typeof on === 'boolean') app.setLoginItemSettings({ ...LOGIN_ITEM, openAtLogin: on });
+  return app.getLoginItemSettings(LOGIN_ITEM).openAtLogin;
 });
 
 // ---------------------------------------------------------------- protocols

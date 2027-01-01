@@ -459,11 +459,6 @@ function createDesktop({ handle, appUrl, preload, helper, devTools, log }) {
     return url;
   });
 
-  handle('desktop:autostart', (_e, on) => {
-    if (typeof on === 'boolean' && app.isPackaged) app.setLoginItemSettings({ openAtLogin: on, path: process.execPath, args: ['--shell'] });
-    return app.isPackaged ? app.getLoginItemSettings({ path: process.execPath, args: ['--shell'] }).openAtLogin : false;
-  });
-
   // ------------------------------------------------------------ lifecycle
 
   let displayTimer = null;

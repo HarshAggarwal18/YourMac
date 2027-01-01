@@ -68,6 +68,8 @@ export interface SettingsState {
   minimizeToAppIcon: boolean;
   /** Clicking the Dock icon of the app in front minimizes its windows. */
   dockClickMinimizes: boolean;
+  /** Shell mode: hide the Windows taskbar while YourMac is the desktop. */
+  hideTaskbar: boolean;
   titlebarDoubleClick: 'zoom' | 'minimize' | 'none';
   clock24h: boolean;
   showSeconds: boolean;
@@ -121,6 +123,7 @@ export const defaultSettings: Data = {
   minimizeEffect: 'genie',
   minimizeToAppIcon: false,
   dockClickMinimizes: true,
+  hideTaskbar: true,
   titlebarDoubleClick: 'zoom',
   clock24h: false,
   showSeconds: false,

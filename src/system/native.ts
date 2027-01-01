@@ -100,7 +100,8 @@ export interface DesktopBridge {
   cursor(): Promise<{ x: number; y: number }>;
   /** The icon of a program file, as a data URL (null if Windows has none). */
   icon(path: string): Promise<string | null>;
-  autostart(on?: boolean): Promise<boolean>;
+  /** Open at sign-in. Resolves null where that is not possible (not installed, not Windows). */
+  autostart(on?: boolean): Promise<boolean | null>;
   onEvent(cb: (evt: DesktopEvent) => void): () => void;
 }
 

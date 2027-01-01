@@ -112,6 +112,22 @@ function workArea() {
   return r;
 }
 
+/**
+ * Hides the Windows taskbar while YourMac is the desktop, if the setting says so.
+ * The helper records what it changed, and the main process, the helper's
+ * watchdog and the uninstaller all put it back.
+ */
+function startTaskbar(): () => void {
+  const apply = (hide: boolean) =>
+    void desktop()
+      .taskbar(hide)
+      .catch((err: Error) => console.warn(`[shell] taskbar: ${err.message}`));
+  apply(useSettings.getState().hideTaskbar);
+  return useSettings.subscribe((s, p) => {
+    if (s.hideTaskbar !== p.hideTaskbar) apply(s.hideTaskbar);
+  });
+}
+
 async function start(): Promise<() => void> {
   if (import.meta.env.DEV) {
     // For driving shell mode from tests on the dev server only; never in a build.
@@ -140,6 +156,7 @@ async function start(): Promise<() => void> {
   if (helperRunning) {
     offs.push(startExternal());
     offs.push(startHotkeys());
+    offs.push(startTaskbar());
   }
   return () => {
     offs.forEach((f) => f());

@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useRef } from 'react';
 import { Shell } from './shell/Shell';
 import { BlackScreen, BootScreen, LockScreen } from './shell/Screens';
 import { ScreenFilter } from './shell/Hosts';
+import { ShellIntro } from './shell/ShellIntro';
 import { useApplyTheme } from './shell/theme';
 import { startNativeIntegration } from './system/integration';
 import { isShellMode } from './system/native';
@@ -38,6 +39,7 @@ function ClassicApp() {
       {phase === 'boot' && <BootScreen />}
       {phase === 'locked' && <LockScreen firstLogin={!loggedIn.current} />}
       {(phase === 'sleep' || phase === 'off' || phase === 'restart') && <BlackScreen kind={phase} />}
+      <ShellIntro />
       <ScreenFilter />
     </>
   );

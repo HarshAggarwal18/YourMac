@@ -7,7 +7,7 @@ import { useTheme, useWallpaperColor } from '../../shell/theme';
 import { fs, formatSize, type Volume } from '../../system/fs';
 import { useBattery, useOnline } from '../../system/hooks';
 import { enterImmersive, leaveImmersive } from '../../system/fullscreen';
-import { native } from '../../system/native';
+import { isShellMode, native } from '../../system/native';
 import { power } from '../../system/power';
 import { ACCENTS, useSettings, type Accent, type HotCornerAction } from '../../system/settings';
 import { pcLabel } from '../../system/shortcuts';
@@ -16,6 +16,7 @@ import { useSurfaceWindow } from '../../system/surface';
 import { accentHex, THEMES, themeSwatch, type IconStyle, type ThemeDef } from '../../system/themes';
 import { WALLPAPERS, saveCustomWallpaper } from '../../system/wallpapers';
 import { APPS } from '../registry';
+import { GLOBAL_SHORTCUTS, RESERVED_BY_WINDOWS } from '../../shell/native/keymap';
 import { Group, Row, Select, Slider, Toggle } from './ui';
 
 const s = () => useSettings.getState();
@@ -403,6 +404,64 @@ const CORNER_ACTIONS: [HotCornerAction, string][] = [
   ['sleep', 'Put Display to Sleep'],
 ];
 
+/** Shell mode: YourMac as the Windows desktop. Only in the Windows app. */
+function WindowsDesktopGroup() {
+  const hideTaskbar = useSettings((x) => x.hideTaskbar);
+  const [autostart, setAutostart] = useState<boolean | null | undefined>(undefined);
+  const desktop = native?.desktop;
+  useEffect(() => {
+    if (!desktop) return;
+    void desktop.autostart().then(setAutostart, () => setAutostart(null));
+  }, [desktop]);
+  if (!desktop || !native?.shellAvailable) return null;
+  const shell = isShellMode;
+  const turnOff = () =>
+    sys().showAlert({
+      appId: 'settings',
+      title: 'Stop using YourMac as your desktop?',
+      message: 'YourMac restarts as one full-screen window and the Windows taskbar comes back.',
+      buttons: [{ label: 'Cancel' }, { label: 'Restart', primary: true, action: () => void desktop.setMode('classic') }],
+    });
+  const toggleAutostart = (on: boolean) =>
+    void desktop.autostart(on).then(setAutostart, (err: Error) => sys().notify({ appId: 'settings', title: 'Could not change sign-in', body: err.message }));
+  return (
+    <Group
+      title="YourMac as your desktop"
+      footer={
+        <>
+          Ctrl+Alt+Shift+Backspace always restores the Windows taskbar and quits YourMac. Windows Explorer keeps running underneath, and nothing is
+          installed into Windows.
+        </>
+      }
+    >
+      <Row
+        label="Use YourMac as your desktop"
+        sub={
+          shell
+            ? 'Windows programs appear in the Dock, the app switcher and Mission Control.'
+            : 'Instead of one window: Windows programs get a place in the Dock, the app switcher and Mission Control. YourMac restarts to switch.'
+        }
+      >
+        {shell ? (
+          <Toggle value onChange={turnOff} label="Use YourMac as your desktop" />
+        ) : (
+          <button className="btn" onClick={() => void import('../../shell/ShellIntro').then((m) => m.openShellIntro())}>
+            Turn On…
+          </button>
+        )}
+      </Row>
+      {shell && (
+        <Row label="Hide the Windows taskbar" sub="It comes back when YourMac quits, and by itself if YourMac stops unexpectedly.">
+          <Toggle value={hideTaskbar} onChange={(v) => s().set({ hideTaskbar: v })} label="Hide the Windows taskbar" />
+        </Row>
+      )}
+      <Row label="Open YourMac when you sign in" sub={autostart === null ? 'Available in the installed app.' : 'Adds YourMac to your Windows startup apps, for your account only.'}>
+        {autostart !== null && autostart !== undefined && <Toggle value={autostart} onChange={toggleAutostart} label="Open YourMac when you sign in" />}
+      </Row>
+    </Group>
+  );
+}
+
 function DesktopPane() {
   const set = useSettings();
   const corner = (k: keyof typeof set.hotCorners, label: string) => (
@@ -412,6 +471,7 @@ function DesktopPane() {
   );
   return (
     <>
+      <WindowsDesktopGroup />
       <Group title="Dock">
         <Row label="Size">
           <Slider value={set.dockSize} min={32} max={96} onChange={(v) => set.set({ dockSize: v, dockMagnifiedSize: Math.max(set.dockMagnifiedSize, v) })} left={<span className="st-small">Small</span>} right={<span className="st-small">Large</span>} label="Dock size" />
@@ -675,6 +735,15 @@ function KeyboardPane() {
   const pc = useSettings((x) => x.pcKeyLabels);
   return (
     <>
+      {isShellMode && (
+        <Group title="Global shortcuts" footer={RESERVED_BY_WINDOWS}>
+          {GLOBAL_SHORTCUTS.map(([label, keys]) => (
+            <Row key={label} label={label}>
+              <span className="st-keys">{keys}</span>
+            </Row>
+          ))}
+        </Group>
+      )}
       <Group title="Modifier keys" footer="Mac shortcuts are mapped to the keys on your PC keyboard.">
         <Row label="⌘ Command">Ctrl</Row>
         <Row label="⌥ Option">Alt</Row>
