@@ -100,6 +100,7 @@ if (config) {
       power: call('desktop:power'),
       captureScreen: call('desktop:captureScreen'),
       cursor: call('desktop:cursor'),
+      icon: call('desktop:icon'),
       autostart: call('desktop:autostart'),
       onEvent: onDesktopEvent,
     },

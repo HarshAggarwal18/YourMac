@@ -10,6 +10,8 @@ export interface ExternalApp {
   /** Path of the shortcut or executable. */
   target: string;
   icon?: string;
+  /** The program the shortcut starts (Windows), to match running windows to apps. */
+  exe?: string;
 }
 
 export interface SystemInfo {
@@ -66,12 +68,14 @@ export interface ExternalWindowInfo {
   maximized: boolean;
   /** Physical pixels. */
   rect: { x: number; y: number; w: number; h: number };
+  /** The same rectangle in DIPs (what window.screenX uses). Windows only. */
+  bounds?: Bounds;
 }
 
 export type SurfaceMode = 'hidden' | 'passthrough' | 'capture' | 'focus' | 'show';
 
 export type DesktopEvent =
-  | { type: 'focus' | 'blur' | 'closed' | 'close-request'; name: string }
+  | { type: 'focus' | 'blur' | 'closed' | 'close-request' | 'titlebar-dblclick'; name: string }
   | { type: 'bounds'; name: string; bounds: Bounds; maximized: boolean }
   | { type: 'minimize' | 'restore' | 'maximize' | 'unmaximize' | 'enter-full-screen' | 'leave-full-screen'; name: string; bounds: Bounds }
   | { type: 'displays'; displays: DisplayInfo[] }
@@ -94,6 +98,8 @@ export interface DesktopBridge {
   power(action: 'lock' | 'sleep' | 'restart' | 'shutdown' | 'logout'): Promise<unknown>;
   captureScreen(displayId: string): Promise<string>;
   cursor(): Promise<{ x: number; y: number }>;
+  /** The icon of a program file, as a data URL (null if Windows has none). */
+  icon(path: string): Promise<string | null>;
   autostart(on?: boolean): Promise<boolean>;
   onEvent(cb: (evt: DesktopEvent) => void): () => void;
 }

@@ -19,6 +19,14 @@
 const { BrowserWindow, screen, desktopCapturer, app, shell } = require('electron');
 
 const MENUBAR_H = 24;
+const WM_NCLBUTTONDBLCLK = 0x00a3;
+
+/** Windows 11 22H2 or later: acrylic window backgrounds are available. */
+function hasAcrylic() {
+  if (process.platform !== 'win32') return false;
+  const build = Number(require('os').release().split('.')[2] || 0);
+  return build >= 22621;
+}
 const DOCK_WINDOW = 220; // tall enough for magnified icons, labels and stacks
 
 function hwndOf(win) {
@@ -98,6 +106,8 @@ function createDesktop({ handle, appUrl, preload, helper, devTools, log }) {
 
   function appWindowOptions(o) {
     const resizable = o.resizable !== false;
+    // Translucent apps (Finder, Notes...) get Windows' own blur behind them where it exists.
+    const acrylic = !!o.vibrant && hasAcrylic();
     return {
       x: Math.round(o.x),
       y: Math.round(o.y),
@@ -109,13 +119,16 @@ function createDesktop({ handle, appUrl, preload, helper, devTools, log }) {
       show: false,
       skipTaskbar: true,
       resizable,
-      maximizable: resizable,
+      // Zoom is YourMac's own (fill the work area). A Windows maximize would
+      // also bring Windows' snap behaviour and square corners with it.
+      maximizable: false,
       minimizable: true,
       fullscreenable: resizable,
       thickFrame: true,
       roundedCorners: true,
       title: o.title || 'YourMac',
-      backgroundColor: o.background || '#ffffff',
+      backgroundColor: acrylic ? '#00000000' : typeof o.background === 'string' ? o.background : '#ffffff',
+      ...(acrylic ? { backgroundMaterial: 'acrylic' } : {}),
       webPreferences: childPrefs(),
     };
   }
@@ -153,6 +166,11 @@ function createDesktop({ handle, appUrl, preload, helper, devTools, log }) {
     });
     // The Windows window menu on right-clicking the title bar would break the illusion.
     child.on('system-context-menu', (e) => e.preventDefault());
+    if (process.platform === 'win32') {
+      // Double-clicking a drag region: Windows would maximize (the window is not
+      // maximizable, so it does nothing); do what the person chose instead.
+      child.hookWindowMessage(WM_NCLBUTTONDBLCLK, () => emit({ type: 'titlebar-dblclick', name }));
+    }
   }
 
   function openHandler({ url, frameName }) {
@@ -230,10 +248,20 @@ function createDesktop({ handle, appUrl, preload, helper, devTools, log }) {
 
   // ------------------------------------------------------------ helper
 
+  // The helper speaks physical pixels; the page works in DIPs, like Electron.
+  function withDip(info) {
+    if (!info || !info.rect || process.platform !== 'win32') return info;
+    const r = info.rect;
+    const b = screen.screenToDipRect(null, { x: r.x, y: r.y, width: r.w, height: r.h });
+    return { ...info, bounds: b };
+  }
+
   async function startHelper() {
     if (!helper) return false;
     helper.on('log', log);
     helper.on('event', (event, data) => {
+      if (event === 'window.created' || event === 'window.changed') data = withDip(data);
+      else if (event === 'foreground' && data && data.app) data = { ...data, app: withDip(data.app) };
       if (event === 'emergency') {
         // The helper has already restored Windows. Leave at once.
         setTimeout(() => app.exit(0), 50);
@@ -378,7 +406,10 @@ function createDesktop({ handle, appUrl, preload, helper, devTools, log }) {
   handle('desktop:helper', async (_e, cmd, args) => {
     if (!EXTERNAL.has(cmd)) throw new Error(`not allowed: ${cmd}`);
     if (!helperOk) throw new Error('The Windows helper is not running.');
-    return helper.call(cmd, args || {}, cmd === 'window.snapshot' || cmd === 'processes.list' ? 8000 : 4000);
+    const res = await helper.call(cmd, args || {}, cmd === 'window.snapshot' || cmd === 'processes.list' ? 8000 : 4000);
+    if (cmd === 'windows.list' && Array.isArray(res)) return res.map(withDip);
+    if (cmd === 'window.info') return withDip(res);
+    return res;
   });
 
   handle('desktop:taskbar', async (_e, hide, keepAtLogon) => {
@@ -411,6 +442,22 @@ function createDesktop({ handle, appUrl, preload, helper, devTools, log }) {
   });
 
   handle('desktop:cursor', () => screen.getCursorScreenPoint());
+
+  // Icons of other apps' programs, for the Dock and the app switcher.
+  const icons = new Map();
+  handle('desktop:icon', async (_e, file) => {
+    const p = String(file || '');
+    if (!p || !require('path').isAbsolute(p)) return null;
+    if (icons.has(p)) return icons.get(p);
+    let url = null;
+    try {
+      url = (await app.getFileIcon(p, { size: 'large' })).toDataURL();
+    } catch {
+      url = null;
+    }
+    icons.set(p, url);
+    return url;
+  });
 
   handle('desktop:autostart', (_e, on) => {
     if (typeof on === 'boolean' && app.isPackaged) app.setLoginItemSettings({ openAtLogin: on, path: process.execPath, args: ['--shell'] });

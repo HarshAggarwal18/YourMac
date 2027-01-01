@@ -386,7 +386,18 @@ async function listWindowsApps() {
     byName.set(name.toLowerCase(), { name, target: f });
   }
   const apps = [...byName.values()].sort((a, b) => a.name.localeCompare(b.name)).slice(0, 400);
-  for (const a of apps) a.icon = await iconFor(a.target);
+  for (const a of apps) {
+    a.icon = await iconFor(a.target);
+    // The program a shortcut starts, so a running window can be matched to its app.
+    if (/\.lnk$/i.test(a.target)) {
+      try {
+        const link = shell.readShortcutLink(a.target);
+        if (link.target) a.exe = link.target;
+      } catch {
+        /* not a readable shortcut */
+      }
+    }
+  }
   return apps;
 }
 
