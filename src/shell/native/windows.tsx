@@ -7,6 +7,11 @@
  * window, pressed Alt+F4, or another app took focus. Both directions go
  * through here, and each side is only told about real differences, so the
  * two never echo each other.
+ *
+ * Minimizing and restoring use the Genie (or Scale) effect like every other
+ * window on this desktop: the native helper plays it into and out of the Dock
+ * tile (see genie.ts), and Windows' own minimize animation stays off while
+ * YourMac is the desktop. Without the helper they minimize the plain way.
  */
 import { createRoot, type Root } from 'react-dom/client';
 import { appFor } from '../../apps/registry';
@@ -15,6 +20,7 @@ import { useSettings } from '../../system/settings';
 import { useSystem, type SystemState } from '../../system/store';
 import { focusedWindow, registerSurface, SurfaceContext, type Surface } from '../../system/surface';
 import type { Rect, WindowState } from '../../system/types';
+import { dockAppTileRect, dockTileRect, newAppTileRect, newWindowTileRect } from '../dockLayout';
 import { displayOfRect, setActiveDisplay } from './displays';
 import { NativeWindow } from './NativeWindow';
 import { forgetDocument, openNativeWindow } from './open';
@@ -139,6 +145,23 @@ function dispose(e: Entry) {
   setTimeout(() => root?.unmount(), 0);
 }
 
+/**
+ * The Dock tile a window minimizes into, or comes back out of: its app's tile
+ * with "Minimize windows into application icon", else its own tile (which a
+ * window being minimized does not have yet: then the one it will get, after
+ * the tiles of windows minimized just before it that the Dock has not drawn yet).
+ */
+function dockRectFor(s: SystemState, w: WindowState, e: Entry, restoring: boolean): Rect | null {
+  const near = e.bounds ?? rectOf(w);
+  if (useSettings.getState().minimizeToAppIcon) return dockAppTileRect({ appId: w.appId }, near) ?? newAppTileRect(near);
+  if (restoring) return dockTileRect(`win:${w.id}`, near) ?? dockAppTileRect({ appId: w.appId }, near);
+  const at = w.minimizedAt ?? Date.now();
+  const ahead = Object.values(s.windows).filter(
+    (o) => o.id !== w.id && (o.phase === 'minimizing' || o.phase === 'minimized') && (o.minimizedAt ?? 0) <= at && !dockTileRect(`win:${o.id}`, near),
+  ).length;
+  return dockTileRect(`win:${w.id}`, near) ?? newWindowTileRect(ahead, near);
+}
+
 function closeNative(e: Entry) {
   if (e.closed) return;
   if (e.ready || e.surface) void act(e, 'close');
@@ -171,15 +194,21 @@ function apply(s: SystemState, prev: SystemState | null, w: WindowState, e: Entr
   if (target !== e.target) {
     const from = e.target;
     e.target = target;
-    if (target === 'minimized') void act(e, 'minimize');
-    else if (target === 'hidden') void act(e, 'hide');
-    else if (from === 'minimized') void act(e, focused ? 'focus' : 'restore');
-    else void act(e, focused ? 'show' : 'showInactive');
+    if (target === 'minimized') {
+      const to = dockRectFor(s, w, e, false);
+      void act(e, 'minimize', to ? { to } : undefined);
+    } else if (target === 'hidden') void act(e, 'hide');
+    else if (from === 'minimized') {
+      const src = dockRectFor(s, w, e, true);
+      void act(e, 'restore', { ...(src ? { from: src } : {}), focus: focused });
+    } else void act(e, focused ? 'show' : 'showInactive');
   } else if (target === 'shown' && focused && !e.active && (!prev || prev.focusedId !== w.id || prev.windows[w.id]?.phase !== w.phase)) {
     void act(e, 'focus');
   }
 
-  // Windows animates minimizing, restoring and opening itself.
+  // The helper animates minimizing and restoring on its own (electron/desktop.cjs
+  // keeps focus requests from cutting a restore short); Windows animates opening.
+  // So the store's in-between phases end at once.
   if (w.phase === 'minimizing') useSystem.getState().setPhaseOf(w.id, 'minimized');
   else if (w.phase === 'restoring' || w.phase === 'opening') useSystem.getState().setPhaseOf(w.id, 'open');
 }

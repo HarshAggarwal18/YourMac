@@ -57,6 +57,8 @@ if (config) {
     apps: {
       list: call('apps:list'),
       launch: call('apps:launch'),
+      openWith: call('apps:openWith'),
+      reveal: call('apps:reveal'),
       // The installed apps changed (the main process refreshes its list in the background).
       onChanged: (cb) => {
         const listener = (_event, list) => cb(list);

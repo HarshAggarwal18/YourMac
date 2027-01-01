@@ -2,6 +2,7 @@ import { useId, useState, type ReactNode } from 'react';
 import { useAccentHex, useTheme } from '../shell/theme';
 import { useSettings } from '../system/settings';
 import { hexToHsl, mix, type IconStyle } from '../system/themes';
+import { fullIconPlacement, iconFitOf, parseIconMeta, placeContent, type IconBox, type IconFit } from './iconFit';
 import { gear, LOGO_PATH, TILE } from './shapes';
 
 /**
@@ -556,7 +557,16 @@ export function FileIcon({ size = 64, ext = '' }: { size?: number; ext?: string 
   );
 }
 
-/** A host-OS program icon framed on a neutral tile so the Dock stays uniform. */
+/** The squircle tile's bounding box in the 100-unit icon space (TILE = squircle(50, 49, 41)). */
+const TILE_BOX = { x: 9, y: 8, width: 82, height: 82 };
+
+/**
+ * A Windows (or Linux) app's own icon, drawn the way a Mac draws app icons
+ * (see src/icons/iconFit.ts): a full-size icon stands on its own with a soft
+ * shadow, an icon on its own square plate fills the squircle, and a small
+ * legacy icon sits on a neutral tile. The Dark, Clear and Tinted looks apply
+ * to all three. `data-fit` says which one was used.
+ */
 export function NativeAppIcon({ src, size = 64 }: { src?: string; size?: number }) {
   // An icon Windows could not draw answers 404: show the plain placeholder instead.
   const [failed, setFailed] = useState<string | null>(null);
@@ -564,35 +574,73 @@ export function NativeAppIcon({ src, size = 64 }: { src?: string; size?: number 
   const uid = useId().replace(/:/g, '');
   const pid = (s: string) => `${uid}-${s}`;
   const look = useLook();
+  const meta = shown ? parseIconMeta(shown) : null;
+  const fit: IconFit = shown ? iconFitOf(meta) : 'plate';
   const paint = lookPaint(look, ['#ffffff', '#e4e4e9']);
+  // Without a tile of its own, a full-size icon is recoloured like AppIcon's tile-less glyphs.
+  const bare = look.style === 'tinted' ? look.accent : look.style === 'clear' ? (look.mode === 'dark' ? '#f2f2f7' : '#3a3a3c') : undefined;
+  const mono = fit === 'full' ? bare : paint.mono;
+  const monoFilter = mono ? `url(#${pid('mono')})` : undefined;
+  const onError = () => setFailed(shown ?? null);
+  const tileGradient = (
+    <linearGradient id={pid('g')} x2="0" y2="1">
+      <stop offset="0" stopColor={paint.tile[0]} stopOpacity={paint.opacity[0]} />
+      <stop offset="1" stopColor={paint.tile[1]} stopOpacity={paint.opacity[1]} />
+    </linearGradient>
+  );
+  // The visible part of the PNG (its content box), drawn into box p of the tile.
+  const cropped = (c: IconBox, p: IconBox, m: { width: number; height: number }) => (
+    <svg x={p.x} y={p.y} width={p.w} height={p.h} viewBox={`${c.x} ${c.y} ${c.w} ${c.h}`} overflow="hidden">
+      <image href={shown} x="0" y="0" width={m.width} height={m.height} filter={monoFilter} onError={onError} />
+    </svg>
+  );
+  let body: ReactNode;
+  if (fit === 'full' && shown && meta?.content) {
+    body = <g filter={`url(#${pid('soft')})`}>{cropped(meta.content, fullIconPlacement(meta.content, 100, 50, 49), meta)}</g>;
+  } else if (fit === 'squircle' && shown) {
+    body = (
+      <>
+        {/* The plate's own colours cover this; under Clear and Tinted it is the look's tile. */}
+        <path d={TILE} fill={mono ? `url(#${pid('g')})` : '#ffffff'} filter={`url(#${pid('s')})`} />
+        <g clipPath={`url(#${pid('clip')})`}>
+          <image href={shown} {...TILE_BOX} preserveAspectRatio="xMidYMid slice" filter={monoFilter} onError={onError} />
+        </g>
+        <path d={TILE} fill="none" stroke={look.style === 'clear' ? 'rgba(255,255,255,.7)' : 'rgba(255,255,255,.25)'} strokeWidth={look.style === 'clear' ? 0.9 : 0.6} />
+        <path d={TILE} fill="none" stroke="rgba(0,0,0,.12)" strokeWidth=".4" />
+      </>
+    );
+  } else {
+    body = (
+      <>
+        <path d={TILE} fill={`url(#${pid('g')})`} filter={`url(#${pid('s')})`} />
+        <path d={TILE} fill="none" stroke="rgba(0,0,0,.1)" strokeWidth=".5" />
+        {shown && meta?.content ? (
+          // Windows centres small (legacy) icons on the 256 px canvas without enlarging them: scale the drawing itself to 48%.
+          cropped(meta.content, placeContent(meta.content, 48, 50, 49), meta)
+        ) : shown ? (
+          <image href={shown} x="26" y="25" width="48" height="48" preserveAspectRatio="xMidYMid meet" filter={monoFilter} onError={onError} />
+        ) : (
+          <rect x="32" y="31" width="36" height="36" rx="8" fill={paint.mono ? paint.mono : '#c7c7cc'} opacity={paint.mono ? 0.6 : 1} />
+        )}
+      </>
+    );
+  }
   return (
-    <svg width={size} height={size} viewBox="0 0 100 100" aria-hidden="true" style={{ display: 'block', overflow: 'visible' }}>
+    <svg width={size} height={size} viewBox="0 0 100 100" aria-hidden="true" style={{ display: 'block', overflow: 'visible' }} data-fit={fit} data-look={look.style}>
       <defs>
-        <linearGradient id={pid('g')} x2="0" y2="1">
-          <stop offset="0" stopColor={paint.tile[0]} stopOpacity={paint.opacity[0]} />
-          <stop offset="1" stopColor={paint.tile[1]} stopOpacity={paint.opacity[1]} />
-        </linearGradient>
+        {tileGradient}
+        <clipPath id={pid('clip')}>
+          <path d={TILE} />
+        </clipPath>
         <filter id={pid('s')} x="-20%" y="-20%" width="140%" height="150%">
-          <feDropShadow dx="0" dy="1.6" stdDeviation="1.6" floodColor="#000" floodOpacity=".28" />
+          <feDropShadow dx="0" dy="1.6" stdDeviation="1.6" floodColor="#000" floodOpacity={look.style === 'clear' ? 0.16 : 0.28} />
         </filter>
-        {paint.mono && <GlyphFilters pid={pid} mono={paint.mono} />}
+        <filter id={pid('soft')} x="-20%" y="-20%" width="140%" height="150%">
+          <feDropShadow dx="0" dy="1.2" stdDeviation="1.4" floodColor="#000" floodOpacity={look.style === 'clear' ? 0.14 : 0.26} />
+        </filter>
+        {mono && <GlyphFilters pid={pid} mono={mono} />}
       </defs>
-      <path d={TILE} fill={`url(#${pid('g')})`} filter={`url(#${pid('s')})`} />
-      <path d={TILE} fill="none" stroke="rgba(0,0,0,.1)" strokeWidth=".5" />
-      {shown ? (
-        <image
-          href={shown}
-          x="26"
-          y="25"
-          width="48"
-          height="48"
-          preserveAspectRatio="xMidYMid meet"
-          filter={paint.mono ? `url(#${pid('mono')})` : undefined}
-          onError={() => setFailed(shown)}
-        />
-      ) : (
-        <rect x="32" y="31" width="36" height="36" rx="8" fill={paint.mono ? paint.mono : '#c7c7cc'} opacity={paint.mono ? 0.6 : 1} />
-      )}
+      {body}
     </svg>
   );
 }

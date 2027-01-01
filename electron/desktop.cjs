@@ -294,6 +294,13 @@ function createDesktop({ handle, appUrl, preload, helper, devTools, log }) {
 
   async function focusNative(child) {
     if (child.isDestroyed()) return false;
+    const pending = genieRestores.get(child);
+    if (pending) {
+      // The helper is playing the restore animation; it brings the window up at
+      // the end, and the 'restore' event finishes the focus (see expectRestore).
+      pending.focus = true;
+      return true;
+    }
     if (child.isMinimized()) child.restore();
     if (!child.isVisible()) child.show();
     child.focus();
@@ -344,6 +351,100 @@ function createDesktop({ handle, appUrl, preload, helper, devTools, log }) {
     for (const [name, child] of windows) if (name.startsWith('surface:desktop:')) void placeDesktop(child);
   }
 
+  // ------------------------------------------------------------ Genie
+  //
+  // The helper plays the Genie (or Scale) for minimizing and restoring real
+  // windows, other apps' and YourMac's own (src/shell/native/genie.ts). The page
+  // gives Dock tile rects in DIPs; the helper works in physical pixels.
+
+  const MAX_COORD = 1e6;
+  const isNum = (v) => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) < MAX_COORD;
+
+  /** A rect {x,y,w,h} in DIPs from the page -> physical pixels for the helper. Throws on anything else. */
+  function physRect(r, what) {
+    if (!r || typeof r !== 'object' || !isNum(r.x) || !isNum(r.y) || !isNum(r.w) || !isNum(r.h) || r.w <= 0 || r.h <= 0) {
+      throw new Error(`${what} must be a rectangle {x, y, w, h}`);
+    }
+    if (process.platform !== 'win32') return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.w), h: Math.round(r.h) };
+    const p = screen.dipToScreenRect(null, { x: r.x, y: r.y, width: r.w, height: r.h });
+    return { x: p.x, y: p.y, w: Math.max(1, p.width), h: Math.max(1, p.height) };
+  }
+
+  const EFFECTS = new Set(['genie', 'scale', 'off']);
+  const SIDES = new Set(['bottom', 'left', 'right']);
+
+  /** Checks the page's "genie.configure" arguments and converts their rects. */
+  function genieArgs(a) {
+    if (!a || typeof a !== 'object' || !EFFECTS.has(a.effect)) throw new Error('effect must be genie, scale or off');
+    const out = { effect: a.effect };
+    if (a.durationMs !== undefined) {
+      if (!isNum(a.durationMs)) throw new Error('durationMs must be a number');
+      out.durationMs = Math.round(a.durationMs);
+    }
+    if (a.side !== undefined) {
+      if (!SIDES.has(a.side)) throw new Error('side must be bottom, left or right');
+      out.side = a.side;
+    }
+    // null is passed through: it clears the helper's value (the page sends every
+    // destination each time, so none that is no longer meant stays in force).
+    if (a.fallback === null) out.fallback = null;
+    else if (a.fallback !== undefined) out.fallback = physRect(a.fallback, 'fallback');
+    if (a.targets === null) out.targets = null;
+    else if (a.targets !== undefined) {
+      if (typeof a.targets !== 'object' || Array.isArray(a.targets)) throw new Error('targets must map window handles to rectangles');
+      const targets = {};
+      const keys = Object.keys(a.targets);
+      if (keys.length > 4096) throw new Error('too many targets');
+      for (const k of keys) {
+        if (!/^\d{1,20}$/.test(k)) throw new Error(`targets: ${k.slice(0, 24)} is not a window handle`);
+        targets[k] = physRect(a.targets[k], `targets[${k}]`);
+      }
+      out.targets = targets;
+    }
+    return out;
+  }
+
+  // YourMac's own windows while the helper plays their restore animation:
+  // child -> { focus, timer, done }. Focus requests wait until the window is back.
+  const genieRestores = new Map();
+
+  function expectRestore(child, focus, ms) {
+    const done = () => {
+      const p = genieRestores.get(child);
+      if (!p || p.done !== done) return;
+      genieRestores.delete(child);
+      clearTimeout(p.timer);
+      child.removeListener('restore', done);
+      if (child.isDestroyed()) return;
+      // The animation could not bring it back (helper gone): restore it plainly.
+      if (child.isMinimized()) child.restore();
+      if (p.focus) void focusNative(child);
+    };
+    const prev = dropRestore(child);
+    const entry = { focus: focus || prev, timer: setTimeout(done, ms), done };
+    genieRestores.set(child, entry);
+    child.once('restore', done);
+    return entry;
+  }
+
+  /** Forgets a pending restore without acting on it. Returns whether a focus was asked for meanwhile. */
+  function dropRestore(child) {
+    const p = genieRestores.get(child);
+    if (!p) return false;
+    genieRestores.delete(child);
+    clearTimeout(p.timer);
+    if (!child.isDestroyed()) child.removeListener('restore', p.done);
+    return p.focus;
+  }
+
+  /** The frame name of one of YourMac's own windows, by native handle. */
+  function nameOfHwnd(hwnd) {
+    for (const [name, child] of windows) {
+      if (name.startsWith('win:') && !child.isDestroyed() && hwndOf(child) === hwnd) return name;
+    }
+    return null;
+  }
+
   // ------------------------------------------------------------ helper
 
   // The helper speaks physical pixels; the page works in DIPs, like Electron.
@@ -360,6 +461,11 @@ function createDesktop({ handle, appUrl, preload, helper, devTools, log }) {
     helper.on('event', (event, data) => {
       if (event === 'window.created' || event === 'window.changed') data = withDip(data);
       else if (event === 'foreground' && data && data.app) data = { ...data, app: withDip(data.app) };
+      else if ((event === 'genie.done' || event === 'genie.failed') && data && typeof data.hwnd === 'number') {
+        // Say which of YourMac's own windows it was, so its Dock tile gets the picture.
+        const name = nameOfHwnd(data.hwnd);
+        if (name) data = { ...data, window: name };
+      }
       if (event === 'emergency') {
         // The helper has already restored Windows. Leave at once.
         setTimeout(() => app.exit(0), 50);
@@ -461,13 +567,56 @@ function createDesktop({ handle, appUrl, preload, helper, devTools, log }) {
         return true;
       case 'focus':
         return focusNative(w);
-      case 'minimize':
+      case 'minimize': {
+        // With a Dock tile to go into, the helper plays the Genie and minimizes.
+        const to = arg && arg.to ? physRect(arg.to, 'to') : null;
+        // Minimized again while the helper plays its restore: the window is still
+        // minimized, so w.minimize() would do nothing and the restore would bring
+        // it back. The helper cancels the restore it has not finished.
+        const restoring = genieRestores.has(w);
+        if (restoring) dropRestore(w);
+        if (helperOk && (restoring || (to && !w.isMinimized()))) {
+          try {
+            const r = await helper.call('window.minimize', to ? { hwnd: hwndOf(w), to } : { hwnd: hwndOf(w) });
+            if (r && r.ok) return true;
+          } catch (err) {
+            log(`genie minimize ${name}: ${err.message}`);
+          }
+        }
         w.minimize();
         return true;
-      case 'restore':
+      }
+      case 'restore': {
+        // arg: { from?: Dock tile rect, focus?: bring it to the front with the keyboard }.
+        const from = arg && arg.from ? physRect(arg.from, 'from') : null;
+        let focus = !!(arg && arg.focus);
+        if (helperOk && from && w.isMinimized()) {
+          // Expected before the request goes out: a focus request sent right
+          // after this one must not restore the window while the helper is
+          // about to animate it (focusNative waits for a pending restore).
+          // The timer only matters if the helper goes away (slow motion with
+          // Shift plays for up to 3 s).
+          const entry = expectRestore(w, focus, 6000);
+          try {
+            const r = await helper.call('window.restore', { hwnd: hwndOf(w), from });
+            // It stays minimized until the animation ends.
+            if (r && r.ok && r.animated) return true;
+            // No longer ours: minimized again meanwhile (the helper dropped the
+            // restore), back already, or a newer restore took over. Nothing to do.
+            if (genieRestores.get(w) !== entry) return true;
+            focus = dropRestore(w) || focus;
+            if (r && r.ok) return focus ? focusNative(w) : true;
+          } catch (err) {
+            log(`genie restore ${name}: ${err.message}`);
+            if (genieRestores.get(w) !== entry) return true;
+            focus = dropRestore(w) || focus;
+          }
+        }
+        if (focus) return focusNative(w);
         if (w.isMinimized()) w.restore();
         else if (!w.isVisible()) w.show();
         return true;
+      }
       case 'hide':
         w.hide();
         return true;
@@ -516,11 +665,33 @@ function createDesktop({ handle, appUrl, preload, helper, devTools, log }) {
   });
 
   // Other apps' windows, through the helper.
-  const EXTERNAL = new Set(['windows.list', 'window.focus', 'window.minimize', 'window.restore', 'window.zoom', 'window.close', 'window.hide', 'window.snapshot', 'window.setBounds', 'window.info', 'windows.minimizeAll', 'processes.list', 'system.counters', 'displays.list', 'taskbar.status']);
+  const EXTERNAL = new Set([
+    'windows.list',
+    'window.focus',
+    'window.minimize',
+    'window.restore',
+    'window.zoom',
+    'window.close',
+    'window.hide',
+    'window.snapshot',
+    'window.setBounds',
+    'window.info',
+    'windows.minimizeAll',
+    'processes.list',
+    'system.counters',
+    'displays.list',
+    'taskbar.status',
+    'genie.configure',
+  ]);
   handle('desktop:helper', async (_e, cmd, args) => {
     if (!EXTERNAL.has(cmd)) throw new Error(`not allowed: ${cmd}`);
     if (!helperOk) throw new Error('The Windows helper is not running.');
-    const res = await helper.call(cmd, args || {}, cmd === 'window.snapshot' || cmd === 'processes.list' ? 8000 : 4000);
+    args = args && typeof args === 'object' ? args : {};
+    // Dock tile rects arrive in DIPs: the helper wants physical pixels.
+    if (cmd === 'genie.configure') args = genieArgs(args);
+    else if (cmd === 'window.minimize' && args.to !== undefined) args = { ...args, to: physRect(args.to, 'to') };
+    else if (cmd === 'window.restore' && args.from !== undefined) args = { ...args, from: physRect(args.from, 'from') };
+    const res = await helper.call(cmd, args, cmd === 'window.snapshot' || cmd === 'processes.list' ? 8000 : 4000);
     if (cmd === 'windows.list' && Array.isArray(res)) return res.map(withDip);
     if (cmd === 'window.info') return withDip(res);
     return res;

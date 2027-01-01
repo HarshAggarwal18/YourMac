@@ -8,6 +8,15 @@
  * state (foreground window, taskbar, work area) is read independently of
  * YourMac by tests/windows/input.ps1.
  *
+ * Phase 2: real windows minimize into the Dock and come back out of it with the
+ * Genie (played by the native helper; the host page records each result in
+ * window.__yourmacDebug.genieLog), minimized windows get a Dock tile with their
+ * picture, Windows apps bounce while they start, their icons are drawn full
+ * size, and Windows' own minimize animation is off only while YourMac runs.
+ * To make that last check mean something, a machine whose minimize animation
+ * is off gets it turned on for this session (never saved) before YourMac
+ * starts, and put back at the end.
+ *
  * Prints one JSON line per check ({test, ok, detail}), screenshots as
  * {screenshot, jpeg} and a {summary} line: the format scripts/annotate-selftest.mjs
  * reads. Full-size screenshots go to ./shell-e2e/.
@@ -253,24 +262,47 @@ async function screenPoint(page, selector) {
   return app.evaluate(({ screen }, pt) => (process.platform === 'win32' ? screen.dipToScreenPoint(pt) : pt), p);
 }
 
-/** Moves the real pointer onto the element (so the Dock magnifies and takes the mouse), then clicks it. */
-async function osClick(page, selector) {
+/**
+ * Moves the real pointer onto the element (so the Dock magnifies and takes the
+ * mouse), then clicks it. beforeClick runs once the pointer rests there.
+ */
+async function osClick(page, selector, beforeClick) {
   let p = await screenPoint(page, selector);
   await input.cmd(`move ${p.x} ${p.y}`);
   await sleep(450);
+  if (beforeClick) await beforeClick();
   p = await screenPoint(page, selector);
   await input.cmd(`click ${p.x} ${p.y}`);
   return p;
 }
 
-async function screenshot(name) {
-  const shot = await app.evaluate(async ({ desktopCapturer, screen }) => {
+/**
+ * Captures the primary screen at full size. The picture stays in the main
+ * process under `id` (publishGrab() turns it into a screenshot); returned are
+ * its 64x48 sample, comparable with other grab() samples, and when the capture
+ * was asked for and answered.
+ */
+async function grab(id) {
+  const t0 = Date.now();
+  const cells = await app.evaluate(async ({ desktopCapturer, screen }, key) => {
     const d = screen.getPrimaryDisplay();
     const size = { width: Math.round(d.size.width * d.scaleFactor), height: Math.round(d.size.height * d.scaleFactor) };
     const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: size });
     const src = sources.find((s) => s.display_id === String(d.id)) || sources[0];
     if (!src) return null;
-    const img = src.thumbnail;
+    if (!globalThis.__e2eGrabs) globalThis.__e2eGrabs = new Map();
+    globalThis.__e2eGrabs.set(key, src.thumbnail);
+    return [...src.thumbnail.resize({ width: 64, height: 48 }).toBitmap()];
+  }, id);
+  return { id, cells, t0, t1: Date.now() };
+}
+
+/** Saves a grab() picture as the screenshot `name` (full PNG in OUT, small JPEG for the annotations) and lets it go. */
+async function publishGrab(id, name) {
+  const shot = await app.evaluate((_e, key) => {
+    const img = globalThis.__e2eGrabs && globalThis.__e2eGrabs.get(key);
+    if (!img) return null;
+    globalThis.__e2eGrabs.delete(key);
     // Annotations carry at most 4096 characters: keep the small copy within three of them.
     let small = null;
     for (const width of [480, 400, 320, 256]) {
@@ -288,16 +320,27 @@ async function screenshot(name) {
       jpeg: small ? small.toString('base64') : null,
       preview: img.resize({ width: 800 }).toJPEG(60).toString('base64'),
     };
-  });
-  if (!shot) return;
+  }, id);
+  if (!shot) return false;
   fs.writeFileSync(path.join(OUT, `${name}.png`), Buffer.from(shot.png, 'base64'));
   emit({ screenshot: name, jpeg: shot.jpeg, preview: shot.preview });
+  return true;
+}
+
+/** Lets go of every grab() picture that was not published. */
+const dropGrabs = () => app.evaluate(() => globalThis.__e2eGrabs && globalThis.__e2eGrabs.clear()).catch(() => undefined);
+
+async function screenshot(name) {
+  const g = await grab(`screenshot:${name}`);
+  if (g.cells) await publishGrab(g.id, name);
 }
 
 /**
  * A 64x48 sample of what is really on the primary screen (RGBA). Comparing two
  * tells whether an overlay YourMac reports as open was actually drawn.
  */
+const CELLS_W = 64;
+const CELLS_H = 48;
 const screenCells = () =>
   app.evaluate(async ({ desktopCapturer, screen }) => {
     const d = screen.getPrimaryDisplay();
@@ -305,12 +348,29 @@ const screenCells = () =>
     const src = sources.find((x) => x.display_id === String(d.id)) || sources[0];
     return src ? [...src.thumbnail.resize({ width: 64, height: 48 }).toBitmap()] : null;
   });
-/** Share of the screen that visibly changed between two screenCells() samples. */
-function changedShare(a, b) {
+/**
+ * Share of the screen that visibly changed between two screenCells() (or two
+ * grab()) samples; with a region (cellRegion()), the share of that part of it.
+ */
+function changedShare(a, b, region) {
   if (!a || !b || a.length !== b.length) return null;
+  const { x0, y0, x1, y1 } = region || { x0: 0, y0: 0, x1: CELLS_W, y1: a.length / 4 / CELLS_W };
   let n = 0;
-  for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 48) n++;
-  return n / (a.length / 4);
+  let total = 0;
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0; x < x1; x++) {
+      const i = (y * CELLS_W + x) * 4;
+      total++;
+      if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 48) n++;
+    }
+  }
+  return total ? n / total : null;
+}
+/** A rect in physical screen pixels ({x,y,w,h}) as the range of sample cells it covers on the primary display `scr`. */
+function cellRegion(r, scr) {
+  const fx = (x) => Math.min(CELLS_W, Math.max(0, ((x - scr.x) / scr.w) * CELLS_W));
+  const fy = (y) => Math.min(CELLS_H, Math.max(0, ((y - scr.y) / scr.h) * CELLS_H));
+  return { x0: Math.floor(fx(r.x)), y0: Math.floor(fy(r.y)), x1: Math.ceil(fx(r.x + r.w)), y1: Math.ceil(fy(r.y + r.h)) };
 }
 /** Throws if an overlay changed less than 1.5% of the screen (a Spotlight panel is about 5%). */
 function mustHaveDrawn(what, share) {
@@ -664,6 +724,12 @@ const closeTracked = (hwnd) => H((h) => window.yourmac.desktop.helper('window.cl
 const brief = (w) => ({ hwnd: w.hwnd, title: w.title, exe: w.exe, className: w.className, aumid: w.aumid });
 const dockSel = (key) => `.dock-item[data-key="${key.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"]`;
 const SPOTLIGHT_FIELD = '[data-testid="spotlight"] input';
+/**
+ * YourMac's own artwork: AppIcon marks its svg with data-look. A Windows app's
+ * icon (NativeAppIcon) has data-look too since the Looks apply to it, but it
+ * alone says how it was fitted (data-fit), which tells the two apart.
+ */
+const BUILT_IN_ICON = 'svg[data-look]:not([data-fit])';
 
 /** Opens Spotlight with a real Alt+Space, as the Notepad check does, and returns the overlay page. */
 async function openSpotlight() {
@@ -699,14 +765,13 @@ async function withSpotlight(label, fn) {
 
 /**
  * Types a query into Spotlight and reads its rows: group, title, and whether
- * the icon is YourMac's own artwork (AppIcon marks its svg with data-look; a
- * Windows app's icon does not), which tells a built-in copy from a real app
- * of the same name.
+ * the icon is YourMac's own artwork (BUILT_IN_ICON), which tells a built-in
+ * copy from a real app of the same name.
  */
 async function spotlightRows(overlay, q) {
   await overlay.fill(SPOTLIGHT_FIELD, q, { timeout: 3000 });
   return until(`Spotlight results for "${q}"`, () =>
-    overlay.evaluate(([sel, query]) => {
+    overlay.evaluate(([sel, query, builtInIcon]) => {
       const field = document.querySelector(sel);
       if (!field || field.value !== query) return null;
       const rows = [];
@@ -716,14 +781,234 @@ async function spotlightRows(overlay, q) {
         if (header) group = header.textContent.trim();
         const row = block.querySelector('.sp-row');
         if (!row) continue;
-        rows.push({ group, title: (row.querySelector('.sp-title')?.textContent || '').trim(), builtIn: !!row.querySelector('.sp-icon svg[data-look]') });
+        rows.push({ group, title: (row.querySelector('.sp-title')?.textContent || '').trim(), builtIn: !!row.querySelector(`.sp-icon ${builtInIcon}`) });
       }
       // The web search row is always there once the query is.
       return rows.length ? rows : null;
-    }, [SPOTLIGHT_FIELD, q]), 3000, 60);
+    }, [SPOTLIGHT_FIELD, q, BUILT_IN_ICON]), 3000, 60);
 }
 const topHit = (rows) => (rows[0] && rows[0].group === 'Top Hit' ? rows[0] : null);
 const appRow = (r) => r.group === 'Top Hit' || r.group === 'Applications';
+
+/**
+ * Opens an installed app from Spotlight: its name as the query, then a real
+ * Enter on the Top Hit, which must be the real app (a built-in copy of the same
+ * name would open it through YourMac's redirect, not by its app id). If the real
+ * Enter does not reach Spotlight, Enter goes to the page instead: key routing
+ * has its own checks. Returns how Enter got there and when it was pressed.
+ */
+async function openFromSpotlight(winApp) {
+  const overlay = await openSpotlight();
+  let via = 'a real Enter';
+  let pressedAt;
+  try {
+    const rows = await spotlightRows(overlay, winApp.name);
+    const top = topHit(rows);
+    if (!top || top.builtIn || !sameName(top.title, winApp.name)) throw new Error(`the Top Hit for "${winApp.name}" is ${JSON.stringify(top)}; rows: ${JSON.stringify(rows.slice(0, 4))}`);
+    pressedAt = Date.now();
+    await input.chord('enter');
+    const closed = await until('Spotlight to open the Top Hit', () => store(`d.system.getState().overlay === null`), 3000).then(() => true, () => false);
+    if (!closed) {
+      via = `Enter sent to the page (the real one did not reach Spotlight; keys: ${JSON.stringify(keysSeen(4))})`;
+      pressedAt = Date.now();
+      await overlay.press(SPOTLIGHT_FIELD, 'Enter', { timeout: 3000 });
+      await until('Spotlight to open the Top Hit', () => store(`d.system.getState().overlay === null`), 3000);
+    }
+  } catch (err) {
+    await store(`d.system.getState().setOverlay(null)`).catch(() => undefined);
+    throw err;
+  }
+  return { via, pressedAt };
+}
+
+// ----------------------------------------------------------------- the Genie (Phase 2)
+// The helper plays the Genie for real windows and reports each one as a
+// "genie.done" (or "genie.failed") event, which the host page records in
+// window.__yourmacDebug.genieLog (newest last, at most 20). Windows' own
+// minimize animation is read by the input driver, independently of YourMac.
+
+/** The Genie's length in YourMac (src/shell/native/genie.ts genieDuration, the helper's default too). */
+const GENIE_MS = 560;
+
+/** Windows' own minimize animation before YourMac started: { original, baseline } or { error }. */
+let anim = null;
+
+/**
+ * Reads SPI_GETANIMATION iMinAnimate before YourMac starts. If it is off, it is
+ * turned on for this session (never saved; put back at the end), so that
+ * "YourMac turns it off and puts it back" can be seen at all.
+ */
+async function readAnimBaseline() {
+  const a = await input.cmd('anim').catch((e) => ({ error: e.message }));
+  if (a.error) return { error: a.error };
+  if (typeof a.minAnimate !== 'number') return { error: `the driver answered ${JSON.stringify(a)}` };
+  if (a.minAnimate !== 0) return { original: a.minAnimate, baseline: a.minAnimate };
+  const on = await input.cmd('anim-set 1').catch((e) => ({ error: e.message }));
+  return on.error ? { original: 0, baseline: 0, note: `could not turn it on for the test: ${on.error}` } : { original: 0, baseline: on.minAnimate, note: 'was off: on for this session' };
+}
+
+const animError = () => (anim && !anim.error ? null : `cannot read Windows’ minimize animation (SPI_GETANIMATION) through the input driver: ${anim ? anim.error : 'no reading before YourMac started'}`);
+
+/** Throws unless Windows' own minimize animation is back to what it was before YourMac started. */
+async function animRestored(when) {
+  const err = animError();
+  if (err) throw new Error(err);
+  let last = null;
+  const ok = await until(`Windows’ minimize animation back ${when}`, async () => {
+    last = await input.cmd('anim');
+    return last.minAnimate === anim.baseline;
+  }, 5000, 100).then(() => true, () => false);
+  if (!ok) throw new Error(`Windows’ own minimize animation was not put back ${when}: iMinAnimate is ${last ? last.minAnimate : 'unknown'}, it was ${anim.baseline} before YourMac started`);
+  return { minAnimate: last.minAnimate, baseline: anim.baseline };
+}
+
+/** What the helper knows of a window now ({hwnd, minimized, rect (physical), bounds (DIPs), ...}), or null. */
+const winInfo = (hwnd) => H((h) => window.yourmac.desktop.helper('window.info', { hwnd: h }), hwnd);
+
+/** Polls the helper until the window is minimized; returns when it saw that, or null. */
+async function minimizedAt(hwnd, timeout) {
+  const end = Date.now() + timeout;
+  while (Date.now() < end) {
+    const w = await winInfo(hwnd).catch(() => null);
+    if (w && w.minimized) return Date.now();
+  }
+  return null;
+}
+
+/** Notes where the host's genieLog ends now; genieSince() returns what comes after. */
+async function genieMark() {
+  const n = await H(() => {
+    const log = window.__yourmacDebug && window.__yourmacDebug.genieLog;
+    if (!Array.isArray(log)) return null;
+    window.__e2eGenieMark = log[log.length - 1] || null;
+    return log.length;
+  });
+  if (n === null) throw new Error('window.__yourmacDebug.genieLog is missing in the host page: the renderer must record every helper "genie.done" / "genie.failed" there');
+  return n;
+}
+
+/**
+ * The genieLog entries recorded since genieMark(), pictures shortened. Entries
+ * leave the log from the front only, so if the mark has gone, all are newer.
+ */
+const genieSince = () =>
+  H(() => {
+    const log = window.__yourmacDebug.genieLog || [];
+    const i = window.__e2eGenieMark ? log.indexOf(window.__e2eGenieMark) : -1;
+    return log.slice(i + 1).map((e) => ({
+      ...e,
+      snapshot: typeof e.snapshot === 'string' ? `${e.snapshot.slice(0, 22)}… (${e.snapshot.length} chars)` : e.snapshot,
+      snapshotIsPng: typeof e.snapshot === 'string' ? e.snapshot.startsWith('data:image/png;base64,') : undefined,
+    }));
+  });
+
+/** What YourMac's main process and pages said about the Genie lately. */
+const genieLines = () => logTail.filter((l) => /genie/i.test(l)).slice(-12);
+
+/**
+ * Waits for the Genie's result for a window: the first genie.done of that kind
+ * since genieMark(). A genie.failed for it fails at once with the helper's reason.
+ */
+async function genieDone(hwnd, kind, timeout = 5000) {
+  let seen = [];
+  const hit = await until(`the host's genieLog to get a genie.done (${kind}) for window ${hwnd}`, async () => {
+    seen = await genieSince();
+    return seen.find((e) => Number(e.hwnd) === Number(hwnd) && e.kind === kind && (e.type === 'done' || e.type === 'failed')) || null;
+  }, timeout, 50).catch((err) => new Error(`${err.message}\ngenieLog since the action: ${JSON.stringify(seen)}\nGenie log lines: ${JSON.stringify(genieLines())}`));
+  if (hit instanceof Error) throw hit;
+  if (hit.type === 'failed') throw new Error(`the helper could not animate the ${kind} (genie.failed): ${hit.error}\nentry: ${JSON.stringify(hit)}\nGenie log lines: ${JSON.stringify(genieLines())}`);
+  return hit;
+}
+
+/** What is wrong with a genie.done entry, against what the checks expect of every Genie. */
+function genieProblems(e, source) {
+  const out = [];
+  if (e.source !== source) out.push(`source is ${JSON.stringify(e.source)}, not "${source}"`);
+  if (e.effect !== 'genie') out.push(`effect is ${JSON.stringify(e.effect)}, not "genie"`);
+  if (!(e.frames >= 10)) out.push(`only ${e.frames} frames (at least 10)`);
+  if (!(e.ms >= 250 && e.ms <= 2500)) out.push(`it took ${e.ms} ms (250 to 2500)`);
+  return out;
+}
+
+/** The element's rect in physical screen pixels, {x, y, w, h} like the helper's. */
+async function screenRect(page, selector) {
+  const r = await page.evaluate((sel) => {
+    const el = document.querySelector(sel);
+    if (!el) return null;
+    const b = el.getBoundingClientRect();
+    return { x: Math.round(window.screenX + b.left), y: Math.round(window.screenY + b.top), width: Math.round(b.width), height: Math.round(b.height) };
+  }, selector);
+  if (!r) throw new Error(`nothing matches ${selector}`);
+  const p = await app.evaluate(({ screen }, d) => (process.platform === 'win32' ? screen.dipToScreenRect(null, d) : d), r);
+  return { x: p.x, y: p.y, w: p.width, h: p.height };
+}
+
+/** The primary display in physical pixels. */
+const primaryPhys = () =>
+  app.evaluate(({ screen }) => {
+    const d = screen.getPrimaryDisplay();
+    const b = process.platform === 'win32' ? screen.dipToScreenRect(null, d.bounds) : d.bounds;
+    return { x: b.x, y: b.y, w: b.width, h: b.height, scale: d.scaleFactor };
+  });
+
+const sameBox = (a, b, tol = 2) => !!a && !!b && ['x', 'y', 'w', 'h'].every((k) => Math.abs(a[k] - b[k]) <= tol);
+
+/** The Dock's tiles of minimized Windows windows, with the picture each shows. */
+const extwinTiles = (dock) =>
+  dock.evaluate(() =>
+    [...document.querySelectorAll('.dock-item[data-kind="extwin"]')].map((el) => {
+      const img = el.querySelector('img');
+      return {
+        key: el.getAttribute('data-key'),
+        label: (el.querySelector('.dock-label')?.textContent || '').trim(),
+        img: img ? { src: (img.getAttribute('src') || '').slice(0, 30), complete: img.complete, width: img.naturalWidth, height: img.naturalHeight } : null,
+      };
+    }),
+  );
+
+/** The minimized-window tile of hwnd: the one whose key names it, else the only one there is; with a selector for osClick. */
+async function extwinTileOf(dock, hwnd) {
+  const all = await extwinTiles(dock);
+  const t = all.find((x) => String(x.key || '').split(/\D+/).includes(String(hwnd))) || (all.length === 1 ? all[0] : null);
+  return t ? { ...t, selector: t.key ? dockSel(t.key) : '.dock-item[data-kind="extwin"]', all } : null;
+}
+
+/**
+ * In the Dock page: notes, with the time, every change in which tiles bounce
+ * (.dock-icon.bounce). A fast app can start and stop bouncing between two polls.
+ */
+function installBounceWatch() {
+  if (window.__e2eBounce) window.__e2eBounce.obs.disconnect();
+  const bouncing = () => [...document.querySelectorAll('.dock-item')].filter((el) => el.querySelector('.dock-icon.bounce')).map((el) => el.getAttribute('data-key') || '?');
+  const log = [{ at: Date.now(), keys: bouncing() }];
+  let last = JSON.stringify(log[0].keys);
+  const obs = new MutationObserver(() => {
+    const keys = bouncing();
+    const sig = JSON.stringify(keys);
+    if (sig !== last) {
+      last = sig;
+      log.push({ at: Date.now(), keys });
+    }
+  });
+  obs.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
+  window.__e2eBounce = { obs, log };
+}
+
+/** In the host page: notes, with the time, every window YourMac starts tracking from now on. */
+function installWindowWatch() {
+  if (window.__e2eWindowWatch) window.__e2eWindowWatch();
+  const ext = window.__yourmacDebug.external;
+  const seen = new Set(Object.keys(ext.getState().windows));
+  const found = [];
+  window.__e2eNewWindows = found;
+  window.__e2eWindowWatch = ext.subscribe((s) => {
+    for (const [k, w] of Object.entries(s.windows)) {
+      if (seen.has(k)) continue;
+      seen.add(k);
+      found.push({ at: Date.now(), hwnd: w.hwnd, exe: w.exe, aumid: w.aumid, className: w.className, title: w.title });
+    }
+  });
+}
 
 // ----------------------------------------------------------------- checks
 
@@ -734,6 +1019,10 @@ async function main() {
   emit({ info: 'environment', platform: process.platform, node: process.version, devUrl: DEV_URL, devServer });
   const baseline = IS_WIN ? await input.cmd('shell') : null;
   if (baseline) emit({ info: 'baseline', ...baseline });
+  if (IS_WIN) {
+    anim = await readAnimBaseline();
+    emit({ info: 'minimize animation (SPI_GETANIMATION iMinAnimate)', ...anim });
+  }
 
   const up = await check('shell mode starts with the helper', async () => {
     await launch();
@@ -1135,7 +1424,7 @@ async function main() {
     if (!apps.length) skip('no app list');
     const found = await withSpotlight('07-finder', async (overlay) => {
       // YourMac Settings always stays; if it does not read as built in, the
-      // data-look test below cannot tell the copies apart either.
+      // icon test (BUILT_IN_ICON) below cannot tell the copies apart either.
       const control = (await spotlightRows(overlay, 'YourMac Settings')).find((r) => appRow(r) && r.title === 'YourMac Settings');
       if (!control || !control.builtIn) throw new Error(`cannot tell built-in rows apart: "YourMac Settings" reads as ${JSON.stringify(control)}`);
       const finderRows = await spotlightRows(overlay, 'finder');
@@ -1164,11 +1453,13 @@ async function main() {
     try {
       const overlay = await surface('overlay');
       tiles = await until(`Launchpad tiles for all ${want} Windows apps`, async () => {
-        const t = await overlay.evaluate(() =>
-          [...document.querySelectorAll('[data-testid="launchpad"] .lp-tile')].map((el) => ({
-            name: (el.querySelector('.lp-name')?.textContent || '').trim(),
-            builtIn: !!el.querySelector('.lp-icon svg[data-look]'),
-          })),
+        const t = await overlay.evaluate(
+          (builtInIcon) =>
+            [...document.querySelectorAll('[data-testid="launchpad"] .lp-tile')].map((el) => ({
+              name: (el.querySelector('.lp-name')?.textContent || '').trim(),
+              builtIn: !!el.querySelector(`.lp-icon ${builtInIcon}`),
+            })),
+          BUILT_IN_ICON,
         );
         return t.filter((x) => !x.builtIn).length >= want && t;
       }, 8000);
@@ -1223,25 +1514,7 @@ async function main() {
     const app = candidates.find((a) => !windows.some((w) => windowOf(w, a)));
     if (!app) skip(`no candidate is installed and closed: ${JSON.stringify(candidates.map((a) => a.name))}`);
     const before = new Set(windows.map((w) => w.hwnd));
-    const overlay = await openSpotlight();
-    let via = 'a real Enter';
-    try {
-      const rows = await spotlightRows(overlay, app.name);
-      const top = topHit(rows);
-      // A built-in copy of the same name would open the real app through YourMac's redirect, not by its app id.
-      if (!top || top.builtIn || !sameName(top.title, app.name)) throw new Error(`the Top Hit for "${app.name}" is ${JSON.stringify(top)}; rows: ${JSON.stringify(rows.slice(0, 4))}`);
-      await input.chord('enter');
-      const closed = await until('Spotlight to open the Top Hit', () => store(`d.system.getState().overlay === null`), 3000).then(() => true, () => false);
-      if (!closed) {
-        // Key routing has its own checks above; this one is about the launch.
-        via = `Enter sent to the page (the real one did not reach Spotlight; keys: ${JSON.stringify(keysSeen(4))})`;
-        await overlay.press(SPOTLIGHT_FIELD, 'Enter', { timeout: 3000 });
-        await until('Spotlight to open the Top Hit', () => store(`d.system.getState().overlay === null`), 3000);
-      }
-    } catch (err) {
-      await store(`d.system.getState().setOverlay(null)`).catch(() => undefined);
-      throw err;
-    }
+    const { via } = await openFromSpotlight(app);
     const t0 = Date.now();
     let w;
     try {
@@ -1253,6 +1526,316 @@ async function main() {
     const ms = Date.now() - t0;
     const closed = await closeTracked(w.hwnd);
     return { app: { name: app.name, aumid: app.aumid, kind: app.kind }, window: brief(w), appearedAfterMs: ms, via, closed };
+  }, { windowsOnly: true });
+
+  // ---- Phase 2: the Genie and the Dock for Windows apps
+  // After the checks above, which these would disturb (they close the YourMac
+  // window, minimize Notepad and start an app); before the idle check.
+  await check('Windows’ own minimize animation is off only while YourMac runs', async () => {
+    const err = animError();
+    if (err) throw new Error(err);
+    let last = null;
+    const off = await until('YourMac to turn Windows’ own minimize animation off', async () => {
+      last = await input.cmd('anim');
+      return last.minAnimate === 0;
+    }, 8000).then(() => true, () => false);
+    if (!off) throw new Error(`iMinAnimate is ${last ? last.minAnimate : 'unknown'} while YourMac runs with the Genie on: it must be 0, or Windows animates the minimize as well\nGenie log lines: ${JSON.stringify(genieLines())}`);
+    return { beforeYourMac: anim, whileRunning: last.minAnimate, afterwards: 'checked after the emergency exit and after the kill below' };
+  }, { windowsOnly: true });
+
+  /** Notepad before the Genie minimized it: { hwnd, rect (physical) }, once it is minimized. */
+  let genieNp = null;
+  await check('minimizing a Windows app from the Dock plays the Genie', async () => {
+    if (!np || !npKey) skip('no Notepad Dock item');
+    const hwnd = Number(np.hwnd);
+    // The YourMac window may be behind Notepad: close it, so what Notepad
+    // uncovers is the wallpaper, which a picture tells apart from Notepad.
+    if (finderName) {
+      await H((i) => window.__yourmacDebug.system.getState().close(i), finderName.slice(4)).catch(() => undefined);
+      await until('the YourMac window to close', async () => !(await nativeWin(finderName))?.visible, 5000).catch(() => undefined);
+      finderName = null;
+    }
+    await bringNotepadForward();
+    // The Dock minimizes the app in front; YourMac must know it is Notepad.
+    await until('YourMac to see Notepad in front', () => store(`d.external.getState().front === ${hwnd}`), 3000);
+    const pre = await winInfo(hwnd);
+    if (!pre || pre.minimized || !pre.rect) throw new Error(`the helper reports Notepad as ${JSON.stringify(pre)}`);
+    const dock = await surface('dock');
+    const scr = await primaryPhys();
+    await genieMark();
+    let before = null;
+    await osClick(dock, npSel(), async () => {
+      before = await grab('genie-before');
+    });
+    const clickedAt = Date.now();
+    const startedAt = await minimizedAt(hwnd, 3000);
+    // Pictures back to back while it plays; the one nearest 40% becomes the screenshot.
+    const frames = [];
+    while (startedAt && frames.length < 6 && Date.now() - startedAt < GENIE_MS * 1.6) frames.push(await grab(`genie-${frames.length}`));
+    const problems = [];
+    if (!startedAt) problems.push('Notepad did not minimize within 3 s of the click on its Dock tile');
+    let entry = null;
+    try {
+      entry = await genieDone(hwnd, 'minimize', 5000);
+    } catch (err) {
+      problems.push(err.message);
+    }
+    if (entry) problems.push(...genieProblems(entry, 'yourmac'));
+    await sleep(300); // the Dock settles
+    const after = await grab('genie-after');
+    const end = await winInfo(hwnd).catch(() => null);
+    if (!end || !end.minimized) problems.push(`Notepad is not minimized after the Genie (helper window.info: ${JSON.stringify(end)})`);
+    if (end && end.minimized) genieNp = { hwnd, rect: pre.rect };
+
+    // Where the window funnels through: from its old top edge down to above the
+    // Dock's icons and labels (which change as the new tile arrives), as wide as
+    // the window and its new tile.
+    const tile = await extwinTileOf(dock, hwnd).catch(() => null);
+    const tileRect = tile ? await screenRect(dock, tile.selector).catch(() => null) : null;
+    const bar = await screenRect(dock, '[data-testid="dock"]').catch(() => null);
+    const left = Math.min(pre.rect.x, tileRect ? tileRect.x : pre.rect.x);
+    const right = Math.max(pre.rect.x + pre.rect.w, tileRect ? tileRect.x + tileRect.w : 0);
+    const bottom = bar ? bar.y - Math.round(72 * scr.scale) : scr.y + scr.h;
+    const region = cellRegion({ x: left, y: pre.rect.y, w: right - left, h: bottom - pre.rect.y }, scr);
+    const regionCells = Math.max(0, region.x1 - region.x0) * Math.max(0, region.y1 - region.y0);
+    const r3 = (v) => (v === null ? null : +v.toFixed(3));
+    const judged = frames.map((f) => ({
+      id: f.id,
+      ms: [f.t0 - startedAt, f.t1 - startedAt],
+      changedSinceBefore: r3(changedShare(before && before.cells, f.cells, region)),
+      differsFromAfter: r3(changedShare(f.cells, after.cells, region)),
+    }));
+    // Drawn mid-way: unlike the screen before (Notepad whole) and after (Notepad gone).
+    const SHOWN = 0.02;
+    const drawn = judged.filter((j) => j.changedSinceBefore >= SHOWN && j.differsFromAfter >= SHOWN);
+    const target = 0.4 * ((entry && entry.ms) || GENIE_MS);
+    const mid = (j) => (j.ms[0] + j.ms[1]) / 2;
+    const pick = [...(drawn.length ? drawn : judged)].sort((a, b) => Math.abs(mid(a) - target) - Math.abs(mid(b) - target))[0];
+    if (pick) await publishGrab(pick.id, '09-genie-minimize');
+    await dropGrabs();
+    const contrast = r3(changedShare(before && before.cells, after.cells, region));
+    if (regionCells < 4) problems.push(`Notepad (${JSON.stringify(pre.rect)}) leaves no room above the Dock (${JSON.stringify(bar)}) to see the animation in`);
+    else if (startedAt && !frames.length) problems.push('no picture of the screen could be taken while it played');
+    else if (startedAt && !drawn.length)
+      problems.push(
+        `none of the ${frames.length} pictures taken while it played shows it: between Notepad's old place and the Dock, each looks like the screen before or after (share of that area changed since before / different from after, per picture, ms since it started: ${JSON.stringify(judged)}; Notepad against what it uncovers: ${contrast})`,
+      );
+    const detail = {
+      entry,
+      screenshot: pick ? { ...pick, approxProgress: r3(mid(pick) / ((entry && entry.ms) || GENIE_MS)) } : null,
+      frames: judged,
+      clickToMinimizedMs: startedAt ? startedAt - clickedAt : null,
+      region: { ...region, cells: regionCells, contrast },
+      oldRect: pre.rect,
+    };
+    if (problems.length) throw new Error(`${problems.join('; ')}\n${JSON.stringify(detail)}`);
+    return detail;
+  }, { windowsOnly: true });
+
+  await check('the minimized window’s Dock tile shows its snapshot', async () => {
+    if (!genieNp) skip('Notepad was not minimized from the Dock (see the check above)');
+    const dock = await surface('dock');
+    let last = null;
+    const tile = await until('a minimized-window tile for Notepad with its picture loaded', async () => {
+      last = await extwinTileOf(dock, genieNp.hwnd);
+      return last && last.img && last.img.complete && last.img.width > 16 && last.img.height > 16 ? last : null;
+    }, 5000).catch(() => null);
+    if (!tile) {
+      if (!last) throw new Error(`no minimized-window tile (.dock-item[data-kind="extwin"]) for Notepad (window ${genieNp.hwnd}) in the Dock; extwin tiles: ${JSON.stringify(await extwinTiles(dock).catch((e) => e.message))}`);
+      if (!last.img) throw new Error(`Notepad's minimized-window tile has no <img> of its snapshot: ${JSON.stringify(last)}`);
+      throw new Error(`Notepad's minimized-window tile shows a picture of ${last.img.width}x${last.img.height} px (complete: ${last.img.complete}); it must be loaded and over 16 px: ${JSON.stringify(last)}`);
+    }
+    return { key: tile.key, label: tile.label, picture: tile.img };
+  }, { windowsOnly: true });
+
+  await check('restoring from the Dock plays the reverse Genie', async () => {
+    if (!genieNp) skip('Notepad was not minimized from the Dock (see the check above)');
+    const { hwnd, rect } = genieNp;
+    const dock = await surface('dock');
+    const tile = await extwinTileOf(dock, hwnd);
+    if (!tile) throw new Error(`no minimized-window tile (.dock-item[data-kind="extwin"]) for Notepad to click; extwin tiles: ${JSON.stringify(await extwinTiles(dock))}`);
+    await genieMark();
+    await osClick(dock, tile.selector);
+    const entry = await genieDone(hwnd, 'restore', 5000);
+    const problems = genieProblems(entry, 'yourmac');
+    const fg = await until('Notepad in front', fgIsNotepad, 4000).catch(() => null);
+    if (!fg) problems.push(`Notepad is not in front after the restore: ${JSON.stringify(await input.cmd('fg').catch((e) => e.message))}`);
+    let now = null;
+    const placed = await until('Notepad back where it was', async () => {
+      now = await winInfo(hwnd);
+      return now && !now.minimized && sameBox(now.rect, rect);
+    }, 3000).then(() => true, () => false);
+    if (!placed) problems.push(`Notepad came back at ${JSON.stringify(now && now.rect)} (minimized: ${now && now.minimized}), not where it was before it was minimized, ${JSON.stringify(rect)} (±2 px)`);
+    if (problems.length) throw new Error(`${problems.join('; ')}\nentry: ${JSON.stringify(entry)}`);
+    return { entry, foreground: fg.title, rect: now.rect };
+  }, { windowsOnly: true });
+
+  await check('minimizing with the app’s own minimize button plays the Genie too', async () => {
+    if (!np) skip('Notepad was not tracked');
+    const hwnd = Number(np.hwnd);
+    const w = await winInfo(hwnd);
+    if (!w) throw new Error('the helper no longer knows Notepad');
+    if (w.minimized) {
+      // A check above left it minimized: bring it back plainly first.
+      await H((h) => window.yourmac.desktop.helper('window.restore', { hwnd: h }), hwnd);
+      await until('Notepad restored', async () => !(await winInfo(hwnd))?.minimized, 4000);
+    }
+    await bringNotepadForward();
+    const button = await input.cmd(`caption-button ${hwnd} min`);
+    await genieMark();
+    await input.cmd(`click ${button.x} ${button.y}`);
+    const problems = [];
+    let entry = null;
+    try {
+      entry = await genieDone(hwnd, 'minimize', 5000);
+    } catch (err) {
+      problems.push(err.message);
+    }
+    if (entry) problems.push(...genieProblems(entry, 'external'));
+    const minimized = await until('Notepad minimized', async () => (await winInfo(hwnd))?.minimized, 3000).then(() => true, () => false);
+    if (!minimized) problems.push(`Notepad is not minimized after a click on its minimize button at ${button.x},${button.y} (found by ${button.via})`);
+    // Back out of the Dock, so the checks after this one still have a Notepad.
+    let restoredThrough = 'nothing: it did not minimize';
+    if (minimized) {
+      const dock = await surface('dock');
+      const tile = await until('its minimized-window tile', () => extwinTileOf(dock, hwnd), 4000).catch(() => null);
+      restoredThrough = tile ? tile.key : npKey ? npKey : 'the helper (no Dock tile to click)';
+      if (tile || npKey) await osClick(dock, tile ? tile.selector : npSel());
+      else await H((h) => window.yourmac.desktop.helper('window.restore', { hwnd: h }), hwnd);
+      const back = await until('Notepad back in front', async () => {
+        const i = await winInfo(hwnd);
+        return i && !i.minimized && (await fgIsNotepad());
+      }, 6000).then(() => true, () => false);
+      if (!back) problems.push(`clicking ${restoredThrough} in the Dock did not bring Notepad back to the front`);
+    }
+    if (problems.length) throw new Error(`${problems.join('; ')}\nbutton: ${JSON.stringify(button)}\nentry: ${JSON.stringify(entry)}`);
+    return { button, entry, restoredThrough };
+  }, { windowsOnly: true });
+
+  await check('a Windows app bounces in the Dock while it starts', async () => {
+    if (!apps.length) skip('no app list');
+    const windows = await trackedWindows();
+    // Programs first: their windows are recognised by their program file.
+    const candidates = [...LAUNCH_DESKTOP.map((n) => byName(apps, n)), ...LAUNCH_PACKAGED.map((id) => byAumid(apps, id))].filter(Boolean);
+    const target = candidates.find((a) => !windows.some((w) => windowOf(w, a)));
+    if (!target) skip(`no candidate is installed and closed: ${JSON.stringify(candidates.map((a) => a.name))}`);
+    const before = new Set(windows.map((w) => w.hwnd));
+    const dock = await surface('dock');
+    await dock.evaluate(installBounceWatch);
+    await H(installWindowWatch);
+    let first = null;
+    let log = [];
+    let opened = null;
+    try {
+      opened = await openFromSpotlight(target);
+      first = await until(`a window of ${target.name}`, async () => (await H(() => window.__e2eNewWindows)).find((x) => windowOf(x, target)), 20000, 200);
+      // Time for the bounce to stop: 2 s after the window appeared, and a little.
+      await sleep(Math.max(0, first.at + 2300 - Date.now()));
+    } catch (err) {
+      // Whatever did open goes again.
+      for (const x of await trackedWindows().catch(() => [])) if (!before.has(x.hwnd) && windowOf(x, target)) await closeTracked(x.hwnd);
+      throw new Error(`${err.message}\napp: ${JSON.stringify(target)}\nvia: ${opened ? opened.via : 'not launched'}`);
+    } finally {
+      log = await dock
+        .evaluate(() => {
+          const b = window.__e2eBounce;
+          if (!b) return [];
+          b.obs.disconnect();
+          return b.log;
+        })
+        .catch(() => []);
+      await H(() => window.__e2eWindowWatch && window.__e2eWindowWatch()).catch(() => undefined);
+    }
+    const closed = await closeTracked(first.hwnd);
+    const { pressedAt } = opened;
+    const startIdx = log.findIndex((e) => e.at >= pressedAt - 100 && e.keys.length > 0);
+    const startedAt = startIdx >= 0 ? log[startIdx].at : null;
+    const stop = startIdx >= 0 ? log.slice(startIdx + 1).find((e) => e.keys.length === 0) : null;
+    const stoppedAt = stop ? stop.at : null;
+    const problems = [];
+    if (startedAt === null) problems.push('its Dock tile never bounced (.dock-icon.bounce) between Enter and 2 s after its first window');
+    else {
+      if (startedAt - pressedAt > 1500) problems.push(`it started bouncing ${startedAt - pressedAt} ms after Enter (at most 1500)`);
+      if (stoppedAt === null) problems.push(`it was still bouncing ${Date.now() - first.at} ms after its first window was tracked (at most 2000)`);
+      else if (stoppedAt - first.at > 2000) problems.push(`it stopped bouncing ${stoppedAt - first.at} ms after its first window was tracked (at most 2000)`);
+      else if (stoppedAt < first.at - 500 && stoppedAt - startedAt < 9500) problems.push(`it stopped bouncing ${first.at - stoppedAt} ms before its first window was tracked: it should bounce until the app is up`);
+    }
+    const detail = {
+      app: { name: target.name, aumid: target.aumid, kind: target.kind },
+      via: opened.via,
+      window: brief(first),
+      windowTrackedMs: first.at - pressedAt,
+      bounceStartMs: startedAt === null ? null : startedAt - pressedAt,
+      bounceStopMs: stoppedAt === null ? null : stoppedAt - pressedAt,
+      timeline: log.map((e) => ({ ms: e.at - pressedAt, bouncing: e.keys })),
+      closed,
+    };
+    if (problems.length) throw new Error(`${problems.join('; ')}\n${JSON.stringify(detail)}`);
+    return detail;
+  }, { windowsOnly: true });
+
+  await check('Windows app icons are drawn full size, not on plates', async () => {
+    if (!apps.length) skip('no app list');
+    await store(`d.system.getState().setOverlay(null)`);
+    const dock = await surface('dock');
+    const dockTiles = await dock.evaluate(() =>
+      [...document.querySelectorAll('.dock-item')].map((el) => {
+        const svg = el.querySelector('.dock-icon > svg');
+        const image = svg && svg.querySelector('image');
+        return {
+          key: el.getAttribute('data-key'),
+          kind: el.getAttribute('data-kind'),
+          label: (el.querySelector('.dock-label')?.textContent || '').trim(),
+          fit: svg ? svg.getAttribute('data-fit') : null,
+          // The icon's metadata travels in its URL's query (size, content box, opaque corners).
+          icon: image ? (image.getAttribute('href') || '').split('?')[1] || '' : null,
+        };
+      }),
+    );
+    const want = await store(`d.system.getState().externalApps.length`);
+    await store(`d.system.getState().setOverlay('launchpad')`);
+    let lp = [];
+    try {
+      const overlay = await surface('overlay');
+      const read = () =>
+        overlay.evaluate(() =>
+          [...document.querySelectorAll('[data-testid="launchpad"] .lp-tile')].map((el) => {
+            const svg = el.querySelector('.lp-icon svg');
+            return { name: (el.querySelector('.lp-name')?.textContent || '').trim(), fit: svg ? svg.getAttribute('data-fit') : null };
+          }),
+        );
+      lp = await until(`Launchpad tiles for all ${want} Windows apps`, async () => {
+        const t = await read();
+        return t.filter((x) => x.fit).length >= want && t;
+      }, 8000).catch(() => read());
+    } finally {
+      await store(`d.system.getState().setOverlay(null)`).catch(() => undefined);
+      await until('Launchpad to close', () => store(`d.system.getState().overlay === null`), 4000).catch(() => undefined);
+    }
+    const fits = {};
+    for (const t of lp) fits[t.fit || 'built-in'] = (fits[t.fit || 'built-in'] || 0) + 1;
+    const problems = [];
+    const icons = [];
+    for (const [name, a] of [['Microsoft Edge', apps.find(isEdgeApp)], ['File Explorer', apps.find(isExplorerApp)]]) {
+      if (!a) {
+        problems.push(`${name} is not in the app list`);
+        continue;
+      }
+      const tile = dockTiles.find((t) => t.key === `ext:${a.target}`) || dockTiles.find((t) => (t.kind === 'external' || t.kind === 'extapp') && sameName(t.label, a.name));
+      // Edge is in the Dock as the default browser; if another browser is, its Launchpad tile shows the same icon.
+      const where = tile ? 'Dock' : 'Launchpad (it is not in the Dock)';
+      const it = tile || lp.find((t) => sameName(t.name, a.name));
+      if (!it) {
+        problems.push(`${name} has neither a Dock tile nor a Launchpad tile`);
+        continue;
+      }
+      icons.push({ name, where, fit: it.fit, icon: it.icon });
+      if (!it.fit) problems.push(`${name}'s ${where} icon has no data-fit: NativeAppIcon must say how it drew the icon`);
+      else if (it.fit !== 'full' && it.fit !== 'squircle') problems.push(`${name}'s ${where} icon is drawn as "${it.fit}", not full size or as a squircle (icon metadata: ${it.icon})`);
+    }
+    const plates = lp.filter((t) => t.fit === 'plate').map((t) => t.name);
+    if (problems.length) throw new Error(`${problems.join('; ')}\nicons: ${JSON.stringify(icons)}\nLaunchpad fits: ${JSON.stringify(fits)}\nplates: ${JSON.stringify(plates.slice(0, 40))}\nDock tiles: ${JSON.stringify(dockTiles)}`);
+    return { icons, launchpadFits: fits, launchpadTiles: lp.length, plates: plates.slice(0, 20) };
   }, { windowsOnly: true });
 
   await check('idle CPU and memory', async () => {
@@ -1292,16 +1875,34 @@ async function main() {
       return st.taskbarVisible === baseline.taskbarVisible && st.autoHide === baseline.autoHide && sameRect(st.workArea, baseline.workArea) ? st : null;
     }, 8000);
     app = null;
-    return { baseline, after: s };
+    // And Windows' own minimize animation, which YourMac turned off for the Genie.
+    const minimizeAnimation = await animRestored('after the emergency exit');
+    return { baseline, after: s, minimizeAnimation };
   }, { windowsOnly: true });
 
   await check('killing YourMac from outside (taskkill /F /T) restores Windows by itself', async () => {
     if (app) skip('YourMac is still running after the emergency exit check');
+    const problems = [];
+    const animErr = animError();
+    if (animErr) problems.push(animErr);
+    else {
+      // A failure above may have left it off: start from the baseline, so the watchdog has the right value to put back.
+      const cur = await input.cmd('anim');
+      if (cur.minAnimate !== anim.baseline) await input.cmd(`anim-set ${anim.baseline}`);
+    }
     await launch();
     await until('the taskbar to hide', async () => {
       const st = await input.cmd('shell');
       return !st.taskbarVisible && st.autoHide;
     }, 15000);
+    // YourMac turns Windows' minimize animation off again, so putting it back below means something.
+    let animWhileRunning = null;
+    if (!animErr) {
+      await until('YourMac to turn Windows’ own minimize animation off', async () => {
+        animWhileRunning = (await input.cmd('anim')).minAnimate;
+        return animWhileRunning === 0;
+      }, 10000).catch(() => problems.push(`YourMac did not turn Windows’ own minimize animation off after starting again (iMinAnimate ${animWhileRunning})`));
+    }
     const pid = app.process().pid;
     const t0 = Date.now();
     execFileSync('taskkill', ['/F', '/T', '/PID', String(pid)], { stdio: 'ignore' });
@@ -1309,8 +1910,17 @@ async function main() {
       const st = await input.cmd('shell');
       return st.taskbarVisible === baseline.taskbarVisible && st.autoHide === baseline.autoHide && sameRect(st.workArea, baseline.workArea) ? st : null;
     }, 10000, 100);
+    const restoredAfterMs = Date.now() - t0;
     app = null;
-    return { restoredAfterMs: Date.now() - t0, after: s };
+    let minimizeAnimation = null;
+    if (!animErr) {
+      minimizeAnimation = await animRestored('after the kill (by the watchdog)').catch((e) => {
+        problems.push(e.message);
+        return null;
+      });
+    }
+    if (problems.length) throw new Error(`${problems.join('; ')}\ntaskbar and work area restored after ${restoredAfterMs} ms: ${JSON.stringify(s)}`);
+    return { restoredAfterMs, after: s, minimizeAnimation: { whileRunning: animWhileRunning, ...minimizeAnimation } };
   }, { windowsOnly: true });
 }
 
@@ -1327,7 +1937,19 @@ main()
         /* not running */
       }
     }
-    if (app) await app.close().catch(() => undefined);
+    if (app) {
+      await app.close().catch(() => undefined);
+      // The helper puts Windows' minimize animation back as it exits: let it, before the line below.
+      if (IS_WIN) await sleep(1500);
+    }
+    // The minimize animation as this machine had it before the test (the test may have turned it on).
+    if (IS_WIN && anim && !anim.error) {
+      const now = await input.cmd('anim', 5000).catch(() => null);
+      if (now && now.minAnimate !== anim.original) {
+        const set = await input.cmd(`anim-set ${anim.original}`, 5000).catch((e) => ({ error: e.message }));
+        emit({ info: 'minimize animation put back as it was before the test', was: now.minAnimate, ...set });
+      }
+    }
     vite?.kill();
     input.close();
     emit({ summary: true, ...counts, seconds: (Date.now() - started) / 1000 });

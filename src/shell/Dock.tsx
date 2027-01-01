@@ -2,22 +2,38 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { isInternalAppShown } from '../apps/availability';
 import { appFor } from '../apps/registry';
 import { AppIcon, FileIcon, FolderIcon, NativeAppIcon } from '../icons/AppIcon';
+import { launchApp, useAppLaunch } from '../system/appLaunch';
 import { fs, onFsChange, paths, type FsEntry } from '../system/fs';
-import { isShellMode, isWindowsApp, native } from '../system/native';
+import { isShellMode, isWindowsApp, native, type ExternalApp } from '../system/native';
 import { useRealApps } from '../system/realApps';
 import { useSettings } from '../system/settings';
 import { runningApps, sys, useSystem } from '../system/store';
-import { fromScreen, toScreen, useSurfaceWindow, winOf } from '../system/surface';
-import type { MenuItem } from '../system/types';
+import { fromScreen, toScreen, useSurface, useSurfaceWindow, winOf } from '../system/surface';
+import type { MenuItem, Rect } from '../system/types';
+import { layoutBox, notifyDockChanged, registerDock, tileRect, type DockLayout, type DockTileInfo } from './dockLayout';
 import { openEntry } from './open';
 import { registerDockTarget } from './motion';
-import { activateApp, closeWindow, focusWindow, hideApp, iconOf, quitApp, useExternal, useExternalApps, type ExtApp } from './native/external';
-import { useShell } from './shellState';
+import {
+  activateApp,
+  closeWindow,
+  hideApp,
+  iconOf,
+  programPathOf,
+  quitApp,
+  restoreWindow,
+  showWindow,
+  useExternal,
+  useExternalApps,
+  type ExtApp,
+} from './native/external';
+import { useMiniShots } from './native/genie';
+import { showAppExpose, useShell } from './shellState';
 import './dock.css';
 
 type DockItem =
   | { kind: 'app'; key: string; appId: string; pinned: boolean }
-  | { kind: 'external'; key: string; name: string; target: string; icon?: string; app?: ExtApp }
+  /** An installed Windows app: pinned, or (temp) shown while it starts. `app` once it has windows. */
+  | { kind: 'external'; key: string; ext: ExternalApp; app?: ExtApp; temp?: boolean }
   | { kind: 'extapp'; key: string; app: ExtApp }
   | { kind: 'extwin'; key: string; hwnd: number; app: ExtApp; title: string }
   | { kind: 'sep'; key: string }
@@ -26,11 +42,40 @@ type DockItem =
   | { kind: 'trash'; key: string };
 
 const PAD = 4;
+const SEP = 13; // .dock-sep width in dock.css
 
-/** Starts a Windows app from its Dock icon; a failure (uninstalled since) becomes a notification. */
+/** Starts a Windows app from its Dock icon (it bounces until its first window); a failure (uninstalled since) becomes a notification. */
 function launchExternal(target: string, name: string) {
-  native?.apps.launch(target).catch((err: Error) => sys().notify({ appId: 'finder', title: `“${name}” couldn’t be opened`, body: err.message }));
+  launchApp(target).catch((err: Error) => sys().notify({ appId: 'finder', title: `“${name}” couldn’t be opened`, body: err.message }));
 }
+
+/** What a tile stands for, for the Genie's "which tile does this window go into". */
+function tileInfo(it: DockItem): DockTileInfo {
+  switch (it.kind) {
+    case 'app':
+      return { key: it.key, kind: it.kind, appId: it.appId };
+    case 'external':
+      return { key: it.key, kind: it.kind, target: it.ext.target, extKey: it.app?.key };
+    case 'extapp':
+      return { key: it.key, kind: it.kind, extKey: it.app.key, target: it.app.shortcut?.target };
+    case 'extwin':
+      return { key: it.key, kind: it.kind, hwnd: it.hwnd, extKey: it.app.key };
+    case 'window':
+      return { key: it.key, kind: it.kind, windowId: it.windowId, appId: it.appId };
+    default:
+      return { key: it.key, kind: it.kind };
+  }
+}
+
+/** The installed app files can be opened with from this tile (Windows only). */
+function openWithTarget(it: DockItem): ExternalApp | undefined {
+  if (!isWindowsApp || !native?.apps.openWith) return undefined;
+  if (it.kind === 'external') return it.ext;
+  if (it.kind === 'extapp') return it.app.shortcut;
+  return undefined;
+}
+
+const notifyFailure = (title: string) => (err: Error) => sys().notify({ appId: 'finder', title, body: err.message });
 
 /** Magnification falloff: a raised cosine over `range` pixels either side. */
 export function magnify(distance: number, range: number): number {
@@ -60,15 +105,22 @@ export function Dock() {
   // Other apps' windows (shell mode with the Windows helper; empty otherwise).
   const running3p = useExternalApps();
   const front3p = useExternal((s) => s.front);
+  const minimizedAt3p = useExternal((s) => s.minimizedAt);
   useExternal((s) => s.icons);
+  // Windows apps that are starting (they bounce until their first window appears).
+  const launchingExt = useAppLaunch((s) => s.launching);
+  const shots = useMiniShots();
   const clickMinimizes = useSettings((s) => s.dockClickMinimizes);
   const [trashFull, setTrashFull] = useState(false);
   const stack = useShell((s) => s.dockStack);
   const setStack = (fn: (s: { path: string; x: number; y: number } | null) => { path: string; x: number; y: number } | null) =>
     useShell.getState().set({ dockStack: fn(useShell.getState().dockStack) });
+  const surface = useSurface();
   const win = useSurfaceWindow();
   const [revealed, setRevealed] = useState(false);
   const [dragKey, setDragKey] = useState<string | null>(null);
+  // The Windows app tile a file is being dragged over (it darkens, like a Mac).
+  const [dropKey, setDropKey] = useState<string | null>(null);
 
   const running = useMemo(() => runningApps({ order, windows }), [order, windows]);
   const vertical = position !== 'bottom';
@@ -84,7 +136,7 @@ export function Dock() {
         if (!ext) continue;
         pinnedTargets.add(ext.target);
         const app = running3p.find((r) => r.shortcut?.target === ext.target);
-        list.push({ kind: 'external', key: p, name: ext.name, target: ext.target, icon: ext.icon, app });
+        list.push({ kind: 'external', key: p, ext, app });
       } else if (appFor(p) && isInternalAppShown(p)) {
         list.push({ kind: 'app', key: `app:${p}`, appId: p, pinned: true });
       }
@@ -95,25 +147,38 @@ export function Dock() {
       for (const id of extra) list.push({ kind: 'app', key: `app:${id}`, appId: id, pinned: false });
     }
     const others = running3p.filter((r) => !(r.shortcut && pinnedTargets.has(r.shortcut.target)));
-    if (others.length) {
+    // An app that is starting and not in the Dock gets a tile at the end of the app section, as on a Mac.
+    const runningTargets = new Set(running3p.map((r) => r.shortcut?.target).filter(Boolean));
+    const starting = Object.keys(launchingExt)
+      .filter((t) => !pinnedTargets.has(t) && !runningTargets.has(t))
+      .map((t) => byTarget.get(t))
+      .filter((a): a is ExternalApp => !!a);
+    if (others.length || starting.length) {
       if (!list.some((i) => i.key === 'sep-running')) list.push({ kind: 'sep', key: 'sep-running' });
       for (const app of others) list.push({ kind: 'extapp', key: `ext-run:${app.key}`, app });
+      for (const ext of starting) list.push({ kind: 'external', key: `ext-launch:${ext.target}`, ext, temp: true });
     }
     list.push({ kind: 'sep', key: 'sep-end' });
     list.push({ kind: 'folder', key: 'downloads', name: 'Downloads', path: fs.dirs.downloads, symbol: 'downloads' });
     if (!toIcon) {
-      const minimized = Object.values(windows)
-        .filter((w) => w.phase === 'minimized' || w.phase === 'minimizing' || (w.phase === 'restoring' && w.minimizedAt))
-        .sort((a, b) => (a.minimizedAt ?? 0) - (b.minimizedAt ?? 0));
-      for (const w of minimized) list.push({ kind: 'window', key: `win:${w.id}`, windowId: w.id, appId: w.appId });
-      for (const app of running3p) {
-        for (const w of app.windows) if (w.minimized) list.push({ kind: 'extwin', key: `extwin:${w.hwnd}`, hwnd: w.hwnd, app, title: w.title || app.name });
+      // Minimized windows, YourMac's and Windows apps' alike, in the order they
+      // were minimized: a new one always lands just before the Trash.
+      const minimized: { at: number; item: DockItem }[] = [];
+      for (const w of Object.values(windows)) {
+        if (w.phase === 'minimized' || w.phase === 'minimizing' || (w.phase === 'restoring' && w.minimizedAt))
+          minimized.push({ at: w.minimizedAt ?? 0, item: { kind: 'window', key: `win:${w.id}`, windowId: w.id, appId: w.appId } });
       }
+      for (const app of running3p) {
+        for (const w of app.windows)
+          if (w.minimized) minimized.push({ at: minimizedAt3p[w.hwnd] ?? 0, item: { kind: 'extwin', key: `extwin:${w.hwnd}`, hwnd: w.hwnd, app, title: w.title || app.name } });
+      }
+      minimized.sort((a, b) => a.at - b.at);
+      for (const m of minimized) list.push(m.item);
     }
     list.push({ kind: 'trash', key: 'trash' });
     return list;
     // realAppsLoaded and defaultBrowser change what isInternalAppShown answers.
-  }, [pinned, running, showRecents, windows, toIcon, externalApps, running3p, realAppsLoaded, defaultBrowser]);
+  }, [pinned, running, showRecents, windows, toIcon, externalApps, running3p, launchingExt, minimizedAt3p, realAppsLoaded, defaultBrowser]);
 
   // Trash icon reflects whether the Trash has items.
   useEffect(() => {
@@ -142,7 +207,7 @@ export function Dock() {
     const centres: { key: string; c: number; w: number; sep: boolean }[] = [];
     let x = PAD;
     for (const it of items) {
-      const w = it.kind === 'sep' ? 13 : size;
+      const w = it.kind === 'sep' ? SEP : size;
       centres.push({ key: it.key, c: x + w / 2, w, sep: it.kind === 'sep' });
       x += w;
     }
@@ -196,6 +261,56 @@ export function Dock() {
     apply();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [items, size, maxSize, magnification, position]);
+
+  // ---------- rest layout, for the Genie of real windows ----------
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const latest = useRef({ items, size, position });
+  latest.current = { items, size, position };
+
+  /** Where every tile is at rest, in screen coordinates (see dockLayout.ts). */
+  const measure = (): DockLayout | null => {
+    const wrap = wrapRef.current;
+    const bg = dockRef.current?.querySelector<HTMLElement>('.dock-bg');
+    if (!wrap || !bg || !wrap.isConnected) return null;
+    const { items: list, size: tile, position: side } = latest.current;
+    // Layout boxes ignore transforms: the magnification shift, and the slide of a hidden Dock.
+    const w = layoutBox(wrap);
+    const b = layoutBox(bg);
+    if (!w.w || !w.h || !b.w) return null;
+    const o = toScreen(win, 0, 0);
+    const bottom = side === 'bottom';
+    const trash = list.findIndex((i) => i.kind === 'trash');
+    const end = list.findIndex((i) => i.key === 'sep-end');
+    return {
+      displayId: surface.displayId,
+      side,
+      size: tile,
+      pad: PAD,
+      lengths: list.map((i) => (i.kind === 'sep' ? SEP : tile)),
+      tiles: list.map(tileInfo),
+      // The Dock is centred in its wrapper; the tiles sit PAD inside the background.
+      centre: bottom ? o.x + w.x + w.w / 2 : o.y + w.y + w.h / 2,
+      cross: bottom ? o.y + b.y + PAD : o.x + b.x + PAD,
+      windowInsert: trash < 0 ? list.length : trash,
+      appInsert: end < 0 ? list.length : end,
+    };
+  };
+  const measureRef = useRef(measure);
+  measureRef.current = measure;
+  /** The rest rect of one of this Dock's tiles. */
+  const restRectOf = (key: string): Rect | null => {
+    const l = measure();
+    const i = l ? l.tiles.findIndex((t) => t.key === key) : -1;
+    return l && i >= 0 ? tileRect(l, i) : null;
+  };
+
+  useEffect(() => registerDock(surface.displayId, () => measureRef.current()), [surface.displayId]);
+  useLayoutEffect(() => notifyDockChanged(), [items, size, position]);
+  useEffect(() => {
+    const changed = () => notifyDockChanged();
+    win.addEventListener('resize', changed);
+    return () => win.removeEventListener('resize', changed);
+  }, [win]);
 
   const onMove = (e: React.PointerEvent) => {
     const dock = dockRef.current;
@@ -252,36 +367,50 @@ export function Dock() {
     s.activate(appId);
   };
 
+  const togglePin = (key: string, on: boolean) => {
+    const set = useSettings.getState();
+    set.set({ dockPinned: on ? [...set.dockPinned.filter((p) => p !== key), key] : set.dockPinned.filter((p) => p !== key) });
+  };
+
+  /** "Show in File Explorer": the app's program, when it is known. */
+  const revealItem = (exe: string | undefined): MenuItem[] =>
+    exe && native?.apps.reveal
+      ? [{ label: 'Show in File Explorer', action: () => void native!.apps.reveal(exe).catch(notifyFailure('Couldn’t show the app in File Explorer')) }]
+      : [];
+
+  /** A running Windows app: its windows, App Exposé, Options, Hide and Quit. */
   const externalMenu = (app: ExtApp, pinnedKey?: string): MenuItem[] => {
     const items: MenuItem[] = app.windows.map((w) => ({
       label: w.title || app.name,
       checked: w.hwnd === front3p,
-      action: () => void activateApp({ ...app, windows: [w] }, false),
+      action: () => void showWindow(w),
     }));
     if (items.length) items.push({ separator: true });
-    const shortcut = app.shortcut;
-    const key = pinnedKey ?? (shortcut ? `ext:${shortcut.target}` : undefined);
-    items.push({
-      label: 'Options',
-      submenu: [
-        {
-          label: 'Keep in Dock',
-          checked: !!pinnedKey,
-          disabled: !key,
-          action: () => {
-            if (!key) return;
-            const set = useSettings.getState();
-            set.set({ dockPinned: pinnedKey ? set.dockPinned.filter((p) => p !== key) : [...set.dockPinned, key] });
-          },
-        },
-      ],
-    });
+    // App Exposé only shows windows that are on screen.
+    if (app.windows.some((w) => !w.minimized)) items.push({ label: 'Show All Windows', action: () => showAppExpose({ kind: 'ext', key: app.key }, sys().setOverlay) });
+    const key = pinnedKey ?? (app.shortcut ? `ext:${app.shortcut.target}` : undefined);
+    const options: MenuItem[] = [
+      ...(key ? [{ label: 'Keep in Dock', checked: !!pinnedKey, action: () => togglePin(key, !pinnedKey) }] : []),
+      ...revealItem(programPathOf(app.shortcut, app.exe)),
+    ];
+    if (options.length) items.push({ label: 'Options', submenu: options });
     items.push(
       { separator: true },
       { label: 'Hide', action: () => void hideApp(app) },
       { label: 'Quit', action: () => void quitApp(app) },
     );
     return items;
+  };
+
+  /** A Windows app in the Dock that is not running (pinned, or still starting). */
+  const installedMenu = (it: Extract<DockItem, { kind: 'external' }>): MenuItem[] => {
+    const reveal = revealItem(programPathOf(it.ext));
+    if (it.temp) return [{ label: 'Options', submenu: [{ label: 'Keep in Dock', checked: false, action: () => togglePin(`ext:${it.ext.target}`, true) }, ...reveal] }];
+    return [
+      { label: 'Options', submenu: [{ label: 'Remove from Dock', action: () => togglePin(it.key, false) }, ...reveal] },
+      { separator: true },
+      { label: 'Open', action: () => launchExternal(it.ext.target, it.ext.name) },
+    ];
   };
 
   const appMenu = (appId: string, pinnedItem: boolean): MenuItem[] => {
@@ -310,7 +439,7 @@ export function Dock() {
     });
     if (isRunning) {
       items.push({ separator: true });
-      items.push({ label: 'Show All Windows', action: () => s.setOverlay('expose') });
+      items.push({ label: 'Show All Windows', action: () => showAppExpose({ kind: 'int', appId }, s.setOverlay) });
       items.push({ label: 'Hide', action: () => s.hideApp(appId) });
       if (appId !== 'finder') items.push({ label: 'Quit', action: () => s.quitApp(appId) });
     } else if (!def?.overlay) {
@@ -325,19 +454,12 @@ export function Dock() {
     const s = sys();
     let menu: MenuItem[] = [];
     if (it.kind === 'app') menu = appMenu(it.appId, it.pinned);
-    else if (it.kind === 'external' && it.app) menu = externalMenu(it.app, it.key);
-    else if (it.kind === 'external')
-      menu = [
-        { label: 'Open', action: () => launchExternal(it.target, it.name) },
-        {
-          label: 'Remove from Dock',
-          action: () => useSettings.getState().set({ dockPinned: useSettings.getState().dockPinned.filter((p) => p !== it.key) }),
-        },
-      ];
+    else if (it.kind === 'external' && it.app) menu = externalMenu(it.app, it.temp ? undefined : it.key);
+    else if (it.kind === 'external') menu = installedMenu(it);
     else if (it.kind === 'extapp') menu = externalMenu(it.app);
     else if (it.kind === 'extwin')
       menu = [
-        { label: 'Restore', action: () => void focusWindow(it.hwnd) },
+        { label: 'Restore', action: () => void restoreWindow(it.hwnd, restRectOf(it.key) ?? undefined) },
         { label: 'Close', action: () => void closeWindow(it.hwnd) },
       ];
     else if (it.kind === 'trash')
@@ -355,7 +477,7 @@ export function Dock() {
 
   // Drag pinned apps to reorder, or out of the Dock to remove them.
   const startDrag = (it: DockItem) => (e: React.PointerEvent) => {
-    if (e.button !== 0 || (it.kind !== 'app' && it.kind !== 'external') || (it.kind === 'app' && !it.pinned)) return;
+    if (e.button !== 0 || (it.kind !== 'app' && it.kind !== 'external') || (it.kind === 'app' && !it.pinned) || (it.kind === 'external' && it.temp)) return;
     const el = e.currentTarget as HTMLElement;
     const sx = e.clientX;
     const sy = e.clientY;
@@ -416,9 +538,45 @@ export function Dock() {
     el.addEventListener('pointerup', up);
   };
 
-  // Drop files from Finder onto the Trash or a folder.
+  // Drop files from Finder onto the Trash or a folder, or files from Finder or
+  // File Explorer onto a Windows app to open them with it.
+  const onDragOver = (it: DockItem) => (e: React.DragEvent) => {
+    const types = e.dataTransfer.types;
+    const ours = types.includes('application/x-yourmac-paths');
+    if (ours && (it.kind === 'app' || it.kind === 'folder' || it.kind === 'trash')) {
+      e.preventDefault();
+      return;
+    }
+    if ((ours || types.includes('Files')) && openWithTarget(it)) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+      if (dropKey !== it.key) setDropKey(it.key);
+    }
+  };
+  const onDragLeave = (it: DockItem) => (e: React.DragEvent) => {
+    const to = e.relatedTarget as Node | null;
+    if (dropKey === it.key && !(to && (e.currentTarget as HTMLElement).contains(to))) setDropKey(null);
+  };
   const onDrop = (it: DockItem) => (e: React.DragEvent) => {
+    setDropKey(null);
     const data = e.dataTransfer.getData('application/x-yourmac-paths');
+    const target = openWithTarget(it);
+    if (target) {
+      e.preventDefault();
+      // YourMac paths from Finder; from File Explorer, the files' own paths (through the preload).
+      const fromFinder = data ? (JSON.parse(data) as string[]) : [];
+      const files = [...e.dataTransfer.files];
+      const fromExplorer = fromFinder.length ? [] : files.map((f) => native!.fs.pathForFile(f)).filter((p): p is string => !!p);
+      const list = fromFinder.length ? fromFinder : fromExplorer;
+      const title = `“${target.name}” couldn’t open ${Math.max(list.length, files.length) === 1 ? 'the item' : 'the items'}`;
+      if (!list.length) {
+        // Only items with a path on this PC can be handed over (not, say, a picture dragged out of a web page).
+        if (files.length) notifyFailure(title)(new Error('YourMac can only hand over items that are on this PC.'));
+        return;
+      }
+      void native!.apps.openWith(target.target, list).catch(notifyFailure(title));
+      return;
+    }
     if (!data) return;
     e.preventDefault();
     const list = JSON.parse(data) as string[];
@@ -433,6 +591,7 @@ export function Dock() {
   return (
     <>
       <div
+        ref={wrapRef}
         className={`dock-wrap pos-${position}${hiddenDock ? ' hidden' : ''}`}
         onPointerLeave={onLeave}
         onPointerMove={onMove}
@@ -452,7 +611,7 @@ export function Dock() {
               it.kind === 'app'
                 ? appFor(it.appId)!.name
                 : it.kind === 'external'
-                  ? it.name
+                  ? it.ext.name
                   : it.kind === 'extapp'
                     ? it.app.name
                     : it.kind === 'extwin'
@@ -464,21 +623,25 @@ export function Dock() {
                           : 'Trash';
             const isRunning =
               (it.kind === 'app' && running.includes(it.appId) && !appFor(it.appId)?.overlay) || it.kind === 'extapp' || (it.kind === 'external' && !!it.app);
-            const bouncing = it.kind === 'app' && launching[it.appId];
+            // A Windows app bounces from its launch until its first window appears (or 10 s).
+            const startingExt = it.kind === 'external' && !it.app && !!launchingExt[it.ext.target];
+            const bouncing = (it.kind === 'app' && launching[it.appId]) || startingExt;
             return (
               <div
                 key={it.key}
                 ref={register}
-                className={`dock-item${dragKey === it.key ? ' dragging' : ''}`}
+                className={`dock-item${dragKey === it.key ? ' dragging' : ''}${dropKey === it.key ? ' drop-target' : ''}`}
                 data-key={it.key}
+                data-kind={it.kind}
                 onPointerDown={startDrag(it)}
                 onClick={(e) => {
                   if (import.meta.env.DEV && isShellMode) console.info(`[dock] click ${it.key}`);
                   if (it.kind === 'app') clickApp(it.appId);
                   else if (it.kind === 'external' && it.app) void activateApp(it.app, clickMinimizes);
-                  else if (it.kind === 'external') launchExternal(it.target, it.name);
-                  else if (it.kind === 'extapp') void activateApp(it.app, clickMinimizes);
-                  else if (it.kind === 'extwin') void focusWindow(it.hwnd);
+                  else if (it.kind === 'external') {
+                    if (!startingExt) launchExternal(it.ext.target, it.ext.name);
+                  } else if (it.kind === 'extapp') void activateApp(it.app, clickMinimizes);
+                  else if (it.kind === 'extwin') void restoreWindow(it.hwnd, restRectOf(it.key) ?? undefined);
                   else if (it.kind === 'trash') sys().launch('finder', { path: fs.dirs.trash });
                   else if (it.kind === 'window') sys().restore(it.windowId);
                   else if (it.kind === 'folder') {
@@ -488,20 +651,19 @@ export function Dock() {
                   }
                 }}
                 onContextMenu={onContext(it)}
-                onDragOver={(e) => {
-                  if (e.dataTransfer.types.includes('application/x-yourmac-paths') && (it.kind === 'app' || it.kind === 'folder' || it.kind === 'trash')) e.preventDefault();
-                }}
+                onDragOver={onDragOver(it)}
+                onDragLeave={onDragLeave(it)}
                 onDrop={onDrop(it)}
               >
                 <div className="dock-label">{label}</div>
-                <div className={`dock-icon${bouncing ? ' bounce' : ''}`}>
+                <div className={`dock-icon${bouncing ? ' bounce' : ''}${startingExt ? ' starting' : ''}`}>
                   {it.kind === 'app' && <AppIcon id={it.appId} size={256} className="dock-svg" />}
-                  {it.kind === 'external' && <NativeAppIcon src={it.icon} size={256} />}
+                  {it.kind === 'external' && <NativeAppIcon src={it.ext.icon} size={256} />}
                   {it.kind === 'extapp' && <NativeAppIcon src={iconOf(it.app)} size={256} />}
-                  {it.kind === 'extwin' && <ExtMiniWindow icon={iconOf(it.app)} title={label} />}
+                  {it.kind === 'extwin' && <ExtMiniWindow icon={iconOf(it.app)} title={label} shot={shots.byHwnd[it.hwnd]} />}
                   {it.kind === 'folder' && <AppIcon id="downloads" size={256} className="dock-svg" />}
                   {it.kind === 'trash' && <AppIcon id={trashFull ? 'trash-full' : 'trash'} size={256} className="dock-svg" />}
-                  {it.kind === 'window' && <MiniWindow appId={it.appId} title={label} />}
+                  {it.kind === 'window' && <MiniWindow appId={it.appId} title={label} shot={shots.byWindow[it.windowId]} />}
                 </div>
                 {showIndicators && isRunning && <div className="dock-dot" />}
               </div>
@@ -514,15 +676,16 @@ export function Dock() {
   );
 }
 
-function ExtMiniWindow({ icon, title }: { icon?: string; title: string }) {
+/**
+ * A minimized Windows window: a picture of it as it looked when it was
+ * minimized, with its app's icon as a badge, like a Mac. Windows minimized
+ * outside YourMac have no picture and show their app's icon instead.
+ */
+function ExtMiniWindow({ icon, title, shot }: { icon?: string; title: string; shot?: string }) {
+  if (!shot) return <NativeAppIcon src={icon} size={256} />;
   return (
-    <div className="mini-window" title={title}>
-      <div className="mini-bar">
-        <i />
-        <i />
-        <i />
-      </div>
-      <div className="mini-body" />
+    <div className="mini-thumb" title={title}>
+      <img src={shot} alt="" draggable={false} />
       <div className="mini-badge">
         <NativeAppIcon src={icon} size={22} />
       </div>
@@ -530,7 +693,18 @@ function ExtMiniWindow({ icon, title }: { icon?: string; title: string }) {
   );
 }
 
-function MiniWindow({ appId, title }: { appId: string; title: string }) {
+/** A minimized YourMac window: its picture in shell mode (the helper takes it), else a drawing of a window. */
+function MiniWindow({ appId, title, shot }: { appId: string; title: string; shot?: string }) {
+  if (shot) {
+    return (
+      <div className="mini-thumb" title={title}>
+        <img src={shot} alt="" draggable={false} />
+        <div className="mini-badge">
+          <AppIcon id={appId} size={22} />
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="mini-window" title={title}>
       <div className="mini-bar">

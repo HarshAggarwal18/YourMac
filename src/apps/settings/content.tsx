@@ -470,8 +470,19 @@ function WindowsDesktopGroup() {
   );
 }
 
+/**
+ * What the minimize settings say about Windows apps: in shell mode they get the
+ * same Genie or Scale effect (the helper plays it, Windows' own animation is off).
+ */
+function windowsAppsNote(): string | undefined {
+  if (isShellMode) return 'Also applies to Windows apps.';
+  if (native?.shellAvailable) return 'Also applies to Windows apps while YourMac is your desktop.';
+  return undefined;
+}
+
 function DesktopPane() {
   const set = useSettings();
+  const appsNote = windowsAppsNote();
   const corner = (k: keyof typeof set.hotCorners, label: string) => (
     <Row label={label}>
       <Select value={set.hotCorners[k]} options={CORNER_ACTIONS} onChange={(v) => set.set({ hotCorners: { ...set.hotCorners, [k]: v } })} label={label} />
@@ -499,7 +510,7 @@ function DesktopPane() {
             ))}
           </div>
         </Row>
-        <Row label="Minimize windows using">
+        <Row label="Minimize windows using" sub={appsNote}>
           <Select
             value={set.minimizeEffect}
             options={[
@@ -520,7 +531,7 @@ function DesktopPane() {
             onChange={(v) => set.set({ titlebarDoubleClick: v })}
           />
         </Row>
-        <Row label="Minimize windows into application icon">
+        <Row label="Minimize windows into application icon" sub={appsNote}>
           <Toggle value={set.minimizeToAppIcon} onChange={(v) => set.set({ minimizeToAppIcon: v })} />
         </Row>
         <Row label="Click the app in front to minimize it" sub="Clicking the Dock icon of the app you are using minimizes its windows.">

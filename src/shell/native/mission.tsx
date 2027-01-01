@@ -13,6 +13,7 @@ import { activeAppId, sys, useSystem } from '../../system/store';
 import { fromScreen, useSurface } from '../../system/surface';
 import type { Rect } from '../../system/types';
 import { wallpaperById } from '../../system/wallpapers';
+import { useShell } from '../shellState';
 import { usePresence } from '../usePresence';
 import { useScreen } from '../useScreen';
 import { displayOfRect } from './displays';
@@ -37,6 +38,10 @@ export function ShellMission() {
   const overlay = useSystem((s) => s.overlay);
   const open = overlay === 'mission' || overlay === 'expose';
   const { mounted, closing } = usePresence(open, 320);
+  // "Show All Windows" picks the app for App Exposé; the next one is for the app in front again.
+  useEffect(() => {
+    if (!open && useShell.getState().exposeApp) useShell.getState().set({ exposeApp: null });
+  }, [open]);
   if (!mounted) return null;
   return <Mission closing={closing} expose={overlay === 'expose'} />;
 }
@@ -52,6 +57,7 @@ function Mission({ closing, expose }: { closing: boolean; expose: boolean }) {
   const wallpaper = useSettings((s) => s.wallpaper);
   const ext = useExternal((s) => s.windows);
   const front = useExternal((s) => s.front);
+  const exposeApp = useShell((s) => s.exposeApp);
   useExternalApps();
   const [shots, setShots] = useState<Record<string, string>>({});
   const [spread, setSpread] = useState(false);
@@ -60,8 +66,9 @@ function Mission({ closing, expose }: { closing: boolean; expose: boolean }) {
   const cards: Card[] = useMemo(() => {
     const onThis = (r: Rect) => displayOfRect(r)?.id === surface.displayId;
     const local = (r: Rect): Rect => ({ ...fromScreen(win, r.x, r.y), w: r.w, h: r.h });
-    const frontKey = front !== null && ext[front] ? appKeyOf(ext[front]) : null;
-    const internalApp = frontKey ? null : activeAppId({ focusedId, windows });
+    // App Exposé: the app chosen from the Dock, else the app in front.
+    const frontKey = exposeApp ? (exposeApp.kind === 'ext' ? exposeApp.key : null) : front !== null && ext[front] ? appKeyOf(ext[front]) : null;
+    const internalApp = exposeApp ? (exposeApp.kind === 'int' ? exposeApp.appId : null) : frontKey ? null : activeAppId({ focusedId, windows });
     const list: Card[] = [];
     for (const w of Object.values(windows)) {
       if (w.spaceId !== currentSpace || w.hidden || w.phase !== 'open') continue;
@@ -79,7 +86,7 @@ function Mission({ closing, expose }: { closing: boolean; expose: boolean }) {
       }
     }
     return list;
-  }, [windows, currentSpace, expose, ext, front, focusedId, surface.displayId, win]);
+  }, [windows, currentSpace, expose, exposeApp, ext, front, focusedId, surface.displayId, win]);
 
   // Lay the cards out below the Spaces bar.
   const targets = useMemo(() => {

@@ -13,6 +13,7 @@ import { useApplyTheme } from '../theme';
 import { activeDisplay, setActiveDisplay, toRect, useDisplays } from './displays';
 import { focusWindow, startExternal, useExternal } from './external';
 import { startFocusKeeper } from './focus';
+import { startGenie } from './genie';
 import { setShellScreenshot, startHotkeys } from './hotkeys';
 import { takeScreenshot } from './screenshot';
 import { startRecency, useSwitcher } from './switcher';
@@ -132,7 +133,16 @@ function startTaskbar(): () => void {
 async function start(): Promise<() => void> {
   if (import.meta.env.DEV) {
     // For driving shell mode from tests on the dev server only; never in a build.
-    (window as unknown as { __yourmacDebug: unknown }).__yourmacDebug = { system: useSystem, settings: useSettings, displays: useDisplays, external: useExternal, switcher: useSwitcher, actions: { focusWindow } };
+    // genieLog: every "genie.done" / "genie.failed" from the helper, newest last, at most 20 (genie.ts).
+    (window as unknown as { __yourmacDebug: unknown }).__yourmacDebug = {
+      system: useSystem,
+      settings: useSettings,
+      displays: useDisplays,
+      external: useExternal,
+      switcher: useSwitcher,
+      actions: { focusWindow },
+      genieLog: [],
+    };
   }
   const info = await desktop().info();
   helperRunning = info.helper;
@@ -159,6 +169,7 @@ async function start(): Promise<() => void> {
   setShellScreenshot((kind) => void takeScreenshot(kind));
   if (helperRunning) {
     offs.push(startExternal());
+    offs.push(startGenie());
     offs.push(startHotkeys());
     offs.push(startTaskbar());
   }

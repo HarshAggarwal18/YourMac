@@ -7,7 +7,7 @@ import { create } from 'zustand';
 import { appFor } from '../../apps/registry';
 import { AppIcon, NativeAppIcon } from '../../icons/AppIcon';
 import { runningApps, sys, useSystem } from '../../system/store';
-import { activateApp, appKeyOf, externalApps, focusWindow, hideApp, iconOf, quitApp, useExternal, useExternalApps, type ExtApp } from './external';
+import { activateApp, appKeyOf, externalApps, focusWindow, hideApp, iconOf, minimizeApp, quitApp, useExternal, useExternalApps, type ExtApp } from './external';
 
 type Item = { kind: 'internal'; key: string; appId: string } | { kind: 'external'; key: string; app: ExtApp };
 
@@ -81,7 +81,8 @@ export const useSwitcher = create<SwitcherState>()((set, get) => ({
       else if (a === 'hide') sys().hideApp(it.appId);
       else if (a === 'minimize') Object.values(sys().windows).filter((w) => w.appId === it.appId).forEach((w) => sys().minimize(w.id));
     } else if (a === 'quit') await quitApp(it.app);
-    else if (a === 'hide' || a === 'minimize') await hideApp(it.app);
+    else if (a === 'hide') await hideApp(it.app);
+    else if (a === 'minimize') await minimizeApp(it.app);
     // The list changes under the switcher: rebuild it, keeping the position.
     const next = currentItems(get().recent);
     set({ items: next, index: Math.min(index, Math.max(0, next.length - 1)) });

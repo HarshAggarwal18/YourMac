@@ -12,7 +12,11 @@ export interface ExternalApp {
    * Windows' Apps folder, else the absolute path of a shortcut or program.
    */
   target: string;
-  /** A URL for <img src>. Apps folder icons are drawn on first request and cached on disk. */
+  /**
+   * A URL for <img src>. Apps folder icons are drawn on first request and cached
+   * on disk; once drawn, the URL carries what is in the picture (see
+   * src/icons/iconFit.ts), so the same icon can come back with a query.
+   */
   icon?: string;
   /** The program it starts, when known, to match running windows to apps. */
   exe?: string;
@@ -153,6 +157,14 @@ export interface NativeBridge {
     launch(target: string): Promise<string>;
     /** The installed apps changed; receives the new list. */
     onChanged(cb: (apps: ExternalApp[]) => void): () => void;
+    /**
+     * Opens files with an installed app (dropping them on its Dock tile).
+     * `target` is an ExternalApp target from the current list; `paths` are
+     * YourMac paths (see fs.pathForFile for files from File Explorer). Windows only.
+     */
+    openWith(target: string, paths: string[]): Promise<boolean>;
+    /** Shows an app's program file (an absolute .exe path) in File Explorer. */
+    reveal(exe: string): Promise<boolean>;
   };
   shell: {
     openPath(path: string): Promise<string>;

@@ -14,6 +14,11 @@
 #   proc <name>            working set and CPU time of the processes with that name
 #   watch-start            start noting every foreground window class, every 15 ms
 #   watch-stop             stop, and list the classes seen in between
+#   anim                   Windows' own minimize animation (SPI_GETANIMATION iMinAnimate)
+#   anim-set <0|1>         set it for this session only (fWinIni 0, never saved to the profile)
+#   caption-button <hwnd> <min|max|close>
+#                          centre of that caption button of the window, found by
+#                          WM_NCHITTEST, else by UI Automation (for the test to click)
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'
 using System;
@@ -196,6 +201,114 @@ public static class YmInput {
 }
 '@
 
+# Added for the Genie checks. Compiled on its own, so that if it ever fails to
+# compile only the commands that need it fail (with the reason), not the driver.
+$extraError = $null
+try {
+  Add-Type -TypeDefinition @'
+using System;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+
+public static class YmExtra {
+  [StructLayout(LayoutKind.Sequential)] public struct ANIMATIONINFO { public uint cbSize; public int iMinAnimate; }
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+  [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW", SetLastError = true)]
+  static extern bool SpiAnimation(uint action, uint param, ref ANIMATIONINFO info, uint winIni);
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW")]
+  static extern IntPtr SendMessageTimeout(IntPtr h, uint msg, IntPtr w, IntPtr l, uint flags, uint timeout, out IntPtr result);
+  [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
+  [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT p);
+  [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint flags);
+
+  // SPI_GETANIMATION: whether Windows animates minimizing and restoring windows.
+  public static int MinAnimate() {
+    ANIMATIONINFO a = new ANIMATIONINFO();
+    a.cbSize = (uint)Marshal.SizeOf(typeof(ANIMATIONINFO));
+    if (!SpiAnimation(0x0048, a.cbSize, ref a, 0)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+    return a.iMinAnimate;
+  }
+
+  // SPI_SETANIMATION with fWinIni 0: for this session only, never written to the profile.
+  public static int SetMinAnimate(int on) {
+    ANIMATIONINFO a = new ANIMATIONINFO();
+    a.cbSize = (uint)Marshal.SizeOf(typeof(ANIMATIONINFO));
+    a.iMinAnimate = on;
+    if (!SpiAnimation(0x0049, a.cbSize, ref a, 0)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+    return MinAnimate();
+  }
+
+  // Asks the window itself (WM_NCHITTEST) which part of it is where, over the
+  // top right of its frame, and returns the centre of the points that answer
+  // `code` (8 minimize, 9 maximize, 20 close), or "null". Points another window
+  // covers (an always-on-top bar, say) do not count, unless all of them are
+  // covered ("covered":true): a click there would not reach the button.
+  public static string HitTest(long hwnd, int code) {
+    IntPtr h = new IntPtr(hwnd);
+    RECT r;
+    if (!GetWindowRect(h, out r)) return "null";
+    Stopwatch clock = Stopwatch.StartNew();
+    int[] all = { 0, int.MaxValue, int.MaxValue, int.MinValue, int.MinValue };
+    int[] open = { 0, int.MaxValue, int.MaxValue, int.MinValue, int.MinValue };
+    int bottom = Math.Min(r.Bottom, r.Top + 90);
+    int left = Math.Max(r.Left, r.Right - 600);
+    for (int y = r.Top; y < bottom; y += 3) {
+      for (int x = r.Right - 1; x >= left; x -= 4) {
+        if (clock.ElapsedMilliseconds > 4000) return "null";
+        IntPtr res;
+        long lp = ((long)(y & 0xFFFF) << 16) | (long)(x & 0xFFFF);
+        if (SendMessageTimeout(h, 0x0084, IntPtr.Zero, new IntPtr(lp), 0x0002, 200, out res) == IntPtr.Zero) continue;
+        if (res.ToInt64() != code) continue;
+        Grow(all, x, y);
+        POINT p; p.X = x; p.Y = y;
+        if (GetAncestor(WindowFromPoint(p), 2 /* GA_ROOT */) == h) Grow(open, x, y);
+      }
+    }
+    int[] b = open[0] > 0 ? open : all;
+    if (b[0] == 0) return "null";
+    return "{\"x\":" + ((b[1] + b[3]) / 2) + ",\"y\":" + ((b[2] + b[4]) / 2) + ",\"points\":" + b[0] + ",\"box\":[" + b[1] + "," + b[2] + "," + b[3] + "," + b[4] + "],\"covered\":" + (open[0] > 0 ? "false" : "true") + "}";
+  }
+
+  // box: count, minX, minY, maxX, maxY
+  static void Grow(int[] box, int x, int y) {
+    box[0]++;
+    if (x < box[1]) box[1] = x;
+    if (y < box[2]) box[2] = y;
+    if (x > box[3]) box[3] = x;
+    if (y > box[4]) box[4] = y;
+  }
+}
+'@
+} catch {
+  $extraError = ($_.Exception.Message -replace '[\x00-\x1f]+', ' ')
+}
+
+function Need-Extra {
+  if ($null -ne $extraError) { throw "the driver's Genie helpers did not compile: $extraError" }
+}
+
+# A caption button found by UI Automation (windows that draw their own title
+# bar, such as the Windows 11 Store Notepad): the centre of the first button
+# whose name or automation id matches, or $null.
+function Find-UiaButton([long]$hwnd, [string]$pattern) {
+  Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+  $root = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]::new($hwnd))
+  $cond = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
+  foreach ($b in $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)) {
+    $name = [string]$b.Current.Name
+    $id = [string]$b.Current.AutomationId
+    if (($name -match $pattern) -or ($id -match $pattern)) {
+      $r = $b.Current.BoundingRectangle
+      if ((-not $r.IsEmpty) -and $r.Width -gt 0 -and $r.Height -gt 0) {
+        $label = (($name + ' / ' + $id) -replace '["\\\x00-\x1f]', '')
+        return '{"x":' + [int]($r.X + $r.Width / 2) + ',"y":' + [int]($r.Y + $r.Height / 2) + ',"via":"UI Automation: ' + $label + '"}'
+      }
+    }
+  }
+  return $null
+}
+
 function Vk([string]$s) { [byte]([Convert]::ToInt32($s, 16)) }
 [void][YmInput]::DpiAware()
 
@@ -229,10 +342,28 @@ while ($true) {
       'shell' { $out = [YmInput]::Shell() }
       'watch-start' { $out = [YmInput]::WatchStart() }
       'watch-stop' { $out = [YmInput]::WatchStop() }
+      'anim' { Need-Extra; $out = '{"minAnimate":' + [YmExtra]::MinAnimate() + '}' }
+      'anim-set' { Need-Extra; $out = '{"minAnimate":' + [YmExtra]::SetMinAnimate([int]$parts[1]) + '}' }
+      'caption-button' {
+        Need-Extra
+        $which = $parts[2]
+        if ($which -eq 'min') { $code = 8; $pattern = '^Minimi[sz]e' }
+        elseif ($which -eq 'max') { $code = 9; $pattern = '^(Maximi[sz]e|Restore)' }
+        elseif ($which -eq 'close') { $code = 20; $pattern = '^Close' }
+        else { throw "unknown caption button: $which" }
+        $hit = [YmExtra]::HitTest([long]$parts[1], $code)
+        if ($hit -ne 'null') { $out = $hit.Substring(0, $hit.Length - 1) + ',"via":"WM_NCHITTEST"}' }
+        else {
+          $found = Find-UiaButton ([long]$parts[1]) $pattern
+          if ($found) { $out = $found }
+          else { $out = '{"error":"no ' + $which + ' button at the top of window ' + $parts[1] + ' (neither WM_NCHITTEST nor UI Automation found one)"}' }
+        }
+      }
       default { $out = '{"error":"unknown command"}' }
     }
   } catch {
-    $out = '{"error":"' + ($_.Exception.Message -replace '"', "'") + '"}'
+    # One line of valid JSON whatever the message holds (line breaks, quotes, backslashes).
+    $out = '{"error":"' + ($_.Exception.Message -replace '[\x00-\x1f]+', ' ' -replace '\\', '/' -replace '"', "'") + '"}'
   }
   [Console]::Out.WriteLine($out)
   [Console]::Out.Flush()

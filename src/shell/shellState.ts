@@ -18,6 +18,11 @@ interface ShellState {
   dockDragging: boolean;
   /** Shell mode: the menu bar window (by name) that has a menu open and takes every click. */
   menubarOpen: string | null;
+  /**
+   * The app App Exposé shows ("Show All Windows" in a Dock menu): a YourMac app
+   * or a Windows app (its appKeyOf key). Null: the app in front. Cleared when it closes.
+   */
+  exposeApp: { kind: 'int'; appId: string } | { kind: 'ext'; key: string } | null;
   set: (patch: Partial<Omit<ShellState, 'set'>>) => void;
 }
 
@@ -30,5 +35,12 @@ export const useShell = create<ShellState>()((set) => ({
   dockStack: null,
   dockDragging: false,
   menubarOpen: null,
+  exposeApp: null,
   set: (patch) => set(patch),
 }));
+
+/** App Exposé for one app: its windows spread out, like "Show All Windows" on a Mac. */
+export function showAppExpose(app: NonNullable<ShellState['exposeApp']>, setOverlay: (o: 'expose') => void) {
+  useShell.getState().set({ exposeApp: app });
+  setOverlay('expose');
+}

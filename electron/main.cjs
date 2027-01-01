@@ -13,7 +13,7 @@
  */
 'use strict';
 
-const { app, BrowserWindow, dialog, ipcMain, shell, protocol, session, Menu, nativeTheme } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, shell, protocol, session, Menu, nativeTheme, nativeImage } = require('electron');
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const os = require('node:os');
@@ -23,6 +23,7 @@ const { Readable } = require('node:stream');
 const { createPathMap } = require('./paths.cjs');
 const { Helper, helperPath } = require('./helper.cjs');
 const { createDesktop } = require('./desktop.cjs');
+const { analyzeAlpha, iconQuery, metaFromHelper, validMeta } = require('./iconmeta.cjs');
 
 const IS_WIN = process.platform === 'win32';
 const DEV_URL = process.env.YOURMAC_DEV_URL || '';
@@ -458,6 +459,78 @@ let iconSources = new Map(); // key -> { aumid } or { file }
 const iconUrl = (key) => `yourmac-file://app-icon/${key}.png`;
 const iconKey = (...parts) => require('node:crypto').createHash('sha1').update(parts.join('|')).digest('hex').slice(0, 24);
 
+// What is in each drawn icon (electron/iconmeta.cjs), kept next to the PNGs so
+// it is known before the icon is drawn again. It reaches the renderer in the
+// icon URL's query: full-size icons, icons on their own plate, or small legacy
+// icons that go on a neutral tile (src/icons/iconFit.ts).
+const ICON_META_FILE = path.join(ICON_DIR, 'meta.json');
+let iconMeta = null; // key -> { w, h, content, opaqueCorners }
+let iconMetaSave = null;
+let iconMetaNotify = null;
+
+function loadIconMeta() {
+  if (iconMeta) return iconMeta;
+  iconMeta = new Map();
+  try {
+    const raw = JSON.parse(fs.readFileSync(ICON_META_FILE, 'utf8'));
+    for (const [key, value] of Object.entries(raw || {})) {
+      const m = /^[a-f0-9]{24}$/.test(key) && validMeta(value);
+      if (m) iconMeta.set(key, m);
+    }
+  } catch {
+    /* none yet */
+  }
+  return iconMeta;
+}
+
+function saveIconMetaSoon() {
+  clearTimeout(iconMetaSave);
+  iconMetaSave = setTimeout(() => {
+    const tmp = `${ICON_META_FILE}.tmp`;
+    fsp
+      .mkdir(ICON_DIR, { recursive: true })
+      .then(() => fsp.writeFile(tmp, JSON.stringify(Object.fromEntries(loadIconMeta()))))
+      .then(() => fsp.rename(tmp, ICON_META_FILE))
+      .catch((err) => console.warn(`[apps] icon details not saved: ${err.message}`));
+  }, 1000);
+}
+
+function setIconMeta(key, meta) {
+  const m = validMeta(meta);
+  if (!m) return;
+  const map = loadIconMeta();
+  if (JSON.stringify(map.get(key)) === JSON.stringify(m)) return;
+  map.set(key, m);
+  saveIconMetaSoon();
+  // Icons are drawn when first shown: tell the renderer how to draw them now.
+  clearTimeout(iconMetaNotify);
+  iconMetaNotify = setTimeout(() => {
+    if (appsCache) toRenderer('apps:changed', withIconMeta(appsCache));
+  }, 300);
+}
+
+/** Measures a PNG drawn by a helper that did not report what is in it. */
+function measureIconFile(key) {
+  try {
+    const img = nativeImage.createFromPath(path.join(ICON_DIR, `${key}.png`));
+    if (img.isEmpty()) return;
+    const { width, height } = img.getSize();
+    setIconMeta(key, { w: width, h: height, ...analyzeAlpha(img.toBitmap(), width, height) });
+  } catch {
+    /* leave it on a plate */
+  }
+}
+
+/** The app list as the renderer gets it: drawn icons carry what is in them. */
+function withIconMeta(list) {
+  const meta = loadIconMeta();
+  return list.map((a) => {
+    const m = typeof a.icon === 'string' && /^yourmac-file:\/\/app-icon\/([a-f0-9]{24})\.png$/.exec(a.icon);
+    const info = m && meta.get(m[1]);
+    return info ? { ...a, icon: `${a.icon}?${iconQuery(info)}` } : a;
+  });
+}
+
 const iconWaiters = new Map(); // key -> resolvers waiting for the file
 const iconQueue = new Map(); // key -> aumid, not yet handed to a helper
 const iconFailed = new Set(); // keys the helper could not draw (retried after the next list refresh)
@@ -534,7 +607,13 @@ function runIconBatch() {
       if (msg && typeof msg.error === 'string' && typeof msg.key !== 'string') broken = true;
       if (!msg || typeof msg.key !== 'string' || !open.has(msg.key)) return;
       open.delete(msg.key);
-      settleIcon(msg.key, msg.ok === true && fs.existsSync(path.join(ICON_DIR, `${msg.key}.png`)));
+      const ok = msg.ok === true && fs.existsSync(path.join(ICON_DIR, `${msg.key}.png`));
+      if (ok) {
+        const meta = metaFromHelper(msg, ICON_SIZE);
+        if (meta) setIconMeta(msg.key, meta);
+        else measureIconFile(msg.key);
+      }
+      settleIcon(msg.key, ok);
     });
   const finish = (err) => {
     if (iconProc !== proc) return;
@@ -580,6 +659,7 @@ async function fileIconPng(key, file) {
 }
 
 async function serveAppIcon(url, request) {
+  // Only the path names the icon; the query describes it for the renderer.
   const m = /^\/([a-f0-9]{24})\.png$/.exec(url.pathname);
   const src = m && iconSources.get(m[1]);
   if (!src) return new Response('Not found', { status: 404 });
@@ -591,6 +671,8 @@ async function serveAppIcon(url, request) {
   }
   const file = path.join(ICON_DIR, `${key}.png`);
   if (!fs.existsSync(file) && !(await requestIcon(key, src.aumid))) return new Response('Not found', { status: 404 });
+  // Drawn by an earlier version, before icons were described: measure it once.
+  if (!loadIconMeta().has(key)) measureIconFile(key);
   return serveFile(file, request, headers);
 }
 
@@ -606,6 +688,10 @@ async function pruneIcons(keep) {
     const m = /^([a-f0-9]{24})\.png$/.exec(name);
     if (m && !keep.has(m[1])) await fsp.rm(path.join(ICON_DIR, name), { force: true }).catch(() => undefined);
   }
+  const meta = loadIconMeta();
+  const before = meta.size;
+  for (const key of [...meta.keys()]) if (!keep.has(key)) meta.delete(key);
+  if (meta.size !== before) saveIconMetaSoon();
 }
 
 // ------------------------------------------------ app lists
@@ -757,7 +843,7 @@ function refreshApps() {
         const changed = appsCache !== null && JSON.stringify(list) !== JSON.stringify(appsCache);
         appsCache = list;
         appsAt = Date.now();
-        if (changed) toRenderer('apps:changed', list);
+        if (changed) toRenderer('apps:changed', withIconMeta(list));
         return list;
       })
       .finally(() => {
@@ -788,9 +874,9 @@ function watchStartMenus() {
 
 handle('apps:list', async () => {
   watchStartMenus();
-  if (!appsCache) return refreshApps();
+  if (!appsCache) return withIconMeta(await refreshApps());
   if (Date.now() - appsAt > 120_000) refreshAppsSoon(0);
-  return appsCache;
+  return withIconMeta(appsCache);
 });
 
 /** Starts an Apps folder entry: through the helper, else through Explorer. */
@@ -837,6 +923,49 @@ handle('apps:launch', async (_e, target) => {
     return '';
   }
   return shell.openPath(target);
+});
+
+// Dropping files on a Windows app's Dock tile opens them with that app, through
+// `yourmac-helper --apps-open <target> <file>...` (a Store app by its id, a
+// desktop program by its .exe). Only apps from the current list, and only
+// files that exist.
+const MAX_OPEN = 100;
+handle('apps:openWith', async (_e, target, paths) => {
+  if (!IS_WIN) throw new Error('Opening files with a Windows app works on Windows only.');
+  if (!HELPER_EXE) throw new Error('The Windows helper is missing, so files can’t be handed to other apps.');
+  const list = appsCache || (await refreshApps());
+  const found = typeof target === 'string' ? list.find((a) => a.target === target) : null;
+  if (!found) throw new Error('The application can’t be found.');
+  if (!Array.isArray(paths) || !paths.length) throw new Error('There is nothing to open.');
+  if (paths.length > MAX_OPEN) throw new Error(`Drop at most ${MAX_OPEN} items at a time.`);
+  const files = paths.map((p) => {
+    if (typeof p !== 'string' || !p) throw new Error('The item can’t be found.');
+    const host = toHost(p);
+    if (!path.isAbsolute(host) || !fs.existsSync(host)) throw new Error(`“${p.split('/').pop()}” can’t be found.`);
+    return host;
+  });
+  let via;
+  if (found.target.startsWith(APPS_FOLDER)) {
+    if (!validAumid(found.target.slice(APPS_FOLDER.length))) throw new Error('The application can’t be found.');
+    via = found.target;
+  } else if (found.exe && path.isAbsolute(found.exe) && /\.exe$/i.test(found.exe) && fs.existsSync(found.exe)) {
+    // A Start Menu shortcut: the program it starts.
+    via = found.exe;
+  } else {
+    throw new Error(`“${found.name}” can’t open files dropped on it.`);
+  }
+  const { code, stdout, error } = await runHelper(['--apps-open', via, ...files], { timeout: 20_000 });
+  const msg = lastJson(stdout);
+  if (code === 0 && msg && msg.ok === true) return true;
+  const why = (msg && typeof msg.error === 'string' && msg.error) || (error && error.message) || '';
+  throw new Error(`“${found.name}” couldn’t open ${files.length === 1 ? 'the item' : 'the items'}${why ? ` (${why})` : ''}.`);
+});
+
+// "Show in File Explorer" in a Windows app's Dock menu: selects its program file.
+handle('apps:reveal', (_e, exe) => {
+  if (typeof exe !== 'string' || !path.isAbsolute(exe) || !/\.exe$/i.test(exe) || !fs.existsSync(exe)) throw new Error('The application can’t be found.');
+  shell.showItemInFolder(exe);
+  return true;
 });
 
 // ---------------------------------------------------------------- shell

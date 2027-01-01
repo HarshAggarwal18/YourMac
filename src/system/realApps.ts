@@ -12,6 +12,7 @@
  * reports; nothing here guesses that an app exists.
  */
 import { create } from 'zustand';
+import { launchApp } from './appLaunch';
 import { isWindowsApp, native, type DefaultBrowser, type ExternalApp } from './native';
 import { DEFAULT_DOCK, settings } from './settings';
 import { hasOwnData } from './ownData';
@@ -276,10 +277,9 @@ export function openRealRole(role: RealRole) {
   const fixed = FIXED_TARGET[role];
   const first = listed ?? fixed;
   if (!first) return;
-  bridge.apps
-    .launch(first)
+  launchApp(first)
     // Windows Settings and File Explorer can always be reached through their fixed targets.
-    .catch((err: Error) => (fixed && fixed !== first ? bridge.apps.launch(fixed) : Promise.reject(err)))
+    .catch((err: Error) => (fixed && fixed !== first ? launchApp(fixed) : Promise.reject(err)))
     .catch((err: Error) => sys().notify({ appId: 'settings', title: 'The application couldn’t be opened', body: err.message }));
 }
 
@@ -353,7 +353,8 @@ async function openReal(appId: string, props: Record<string, unknown>) {
       }
       return;
     }
-    await bridge.apps.launch(r.target);
+    // Its Dock tile bounces until the app's first window appears.
+    await launchApp(r.target);
   } catch (err) {
     sys().notify({ appId, title: 'The application couldn’t be opened', body: String((err as Error)?.message ?? err) });
   }

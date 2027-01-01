@@ -111,15 +111,21 @@
   transform-origin: 50% 100%;
 }
 .dock-icon > svg,
-.dock-icon > .mini-window {
+.dock-icon > .mini-window,
+.dock-icon > .mini-thumb {
   width: 100% !important;
   height: 100% !important;
 }
-.dock-item:active .dock-icon {
+.dock-item:active .dock-icon,
+.dock-item.drop-target .dock-icon {
   filter: brightness(0.7);
 }
 .dock-icon.bounce {
   animation: dock-bounce 0.62s cubic-bezier(0.3, 0, 0.6, 1) 2;
+}
+/* A Windows app keeps bouncing until its first window appears. */
+.dock-icon.bounce.starting {
+  animation-iteration-count: infinite;
 }
 @keyframes dock-bounce {
   0%,
@@ -287,6 +293,28 @@
 }
 .mini-bar i:nth-child(3) {
   background: #28c840;
+}
+/* A minimized window's picture, fitted into its tile, with its app's icon as a badge. */
+.mini-thumb {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.mini-thumb > img {
+  display: block;
+  max-width: 86%;
+  max-height: 86%;
+  object-fit: contain;
+  border-radius: 3px;
+  box-shadow:
+    0 0 0 0.5px rgba(0, 0, 0, 0.22),
+    0 2px 6px rgba(0, 0, 0, 0.28);
+  pointer-events: none;
+}
+.mini-thumb .mini-badge {
+  right: 0;
+  bottom: 0;
 }
 .mini-badge {
   position: absolute;

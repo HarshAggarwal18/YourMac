@@ -7,8 +7,12 @@
  * windows; nothing is simulated.
  */
 import { create } from 'zustand';
+import { launchSettled, setLaunchWatcher, useAppLaunch } from '../../system/appLaunch';
 import { native, type ExternalApp, type ExternalWindowInfo } from '../../system/native';
+import { useSettings } from '../../system/settings';
 import { useSystem } from '../../system/store';
+import type { Rect } from '../../system/types';
+import { dockAppTileRect, dockTileRect, newAppTileRect, newWindowTileRect } from '../dockLayout';
 
 const desktop = () => native!.desktop!;
 
@@ -20,6 +24,8 @@ interface ExternalState {
   front: number | null;
   /** The last external window that was in front (kept while YourMac has focus). */
   lastFront: number | null;
+  /** When each minimized window was minimized, as far as YourMac saw it: orders their Dock tiles. */
+  minimizedAt: Record<number, number>;
   icons: Record<string, string | null>;
   set: (patch: Partial<Omit<ExternalState, 'set'>>) => void;
 }
@@ -29,6 +35,7 @@ export const useExternal = create<ExternalState>()((set) => ({
   mru: [],
   front: null,
   lastFront: null,
+  minimizedAt: {},
   icons: {},
   set: (patch) => set(patch),
 }));
@@ -154,19 +161,107 @@ export function iconOf(app: ExtApp): string | undefined {
   return undefined;
 }
 
+// ------------------------------------------------------------ Dock tiles
+//
+// The Genie needs to know which Dock tile a window goes into or comes out of.
+// All rects are screen DIPs at the Dock's rest position (src/shell/dockLayout.ts);
+// electron/desktop.cjs converts them to the physical pixels the helper uses.
+
+/** A window's rect for choosing the display, unless it is minimized (Windows parks those off screen). */
+const nearRect = (w: ExternalWindowInfo): Rect | null => (w.bounds && !w.minimized ? { x: w.bounds.x, y: w.bounds.y, w: w.bounds.width, h: w.bounds.height } : null);
+
+/** The Dock tile of the app a window belongs to. */
+export function appTileOf(w: ExternalWindowInfo): Rect | null {
+  const shortcut = matchInstalledApp(w, useSystem.getState().externalApps);
+  return dockAppTileRect({ extKey: appKeyOf(w), target: shortcut?.target }, nearRect(w));
+}
+
+/** The Dock tile of a running app. */
+export function extAppTile(app: ExtApp): Rect | null {
+  const w = app.windows.find((x) => !x.minimized) ?? app.windows[0];
+  return dockAppTileRect({ extKey: app.key, target: app.shortcut?.target }, w ? nearRect(w) : null);
+}
+
+/**
+ * Where a window minimized now goes: its app's tile with "Minimize windows into
+ * application icon", else the new tile it gets just before the Trash. `extra`
+ * counts the windows minimized before it in the same action.
+ */
+export function minimizeTargetOf(w: ExternalWindowInfo, extra = 0): Rect | null {
+  const near = nearRect(w);
+  if (useSettings.getState().minimizeToAppIcon) return appTileOf(w) ?? newAppTileRect(near);
+  return newWindowTileRect(extra, near);
+}
+
+/** Where a minimized window comes out of the Dock: its own tile, else its app's tile. */
+export function restoreSourceOf(w: ExternalWindowInfo): Rect | null {
+  const own = useSettings.getState().minimizeToAppIcon ? null : dockTileRect(`extwin:${w.hwnd}`, nearRect(w));
+  return own ?? appTileOf(w);
+}
+
+/** The program file to show in File Explorer for an app, when it is known (not for web apps or Store app frames). */
+export function programPathOf(shortcut?: ExternalApp, runningExe?: string): string | undefined {
+  if (shortcut?.kind === 'web') return undefined;
+  const exe = shortcut?.exe || runningExe;
+  if (!exe || !/^([a-z]:\\|\\\\)/i.test(exe) || !/\.exe$/i.test(exe) || /[\\/]applicationframehost\.exe$/i.test(exe)) return undefined;
+  return exe;
+}
+
 // ------------------------------------------------------------ actions
 
 const call = (cmd: string, args: Record<string, unknown>) => desktop().helper(cmd, args).catch((err: Error) => console.warn(`[external] ${cmd}: ${err.message}`));
 
 export const focusWindow = (hwnd: number) => call('window.focus', { hwnd });
-export const minimizeWindow = (hwnd: number) => call('window.minimize', { hwnd });
 export const closeWindow = (hwnd: number) => call('window.close', { hwnd });
 export const zoomWindow = (hwnd: number) => call('window.zoom', { hwnd });
 
 /**
+ * Minimizes asked for per window: a restore that a minimize overtook (the
+ * helper drops a restore whose animation has not finished) must not bring the
+ * window back by focusing it afterwards.
+ */
+const minimizeCount = new Map<number, number>();
+
+/**
+ * Minimizes a window into the Dock with the Genie (or Scale) effect; the
+ * helper plays it and Windows' own animation stays off. `to` overrides the
+ * Dock tile (computed up front when several windows go at once).
+ * `animate: false` (Show Desktop, Hide) is a plain minimize through
+ * "window.hide": a window.minimize without a tile would still animate into the
+ * helper's fallback tile.
+ */
+export function minimizeWindow(hwnd: number, opts: { extra?: number; animate?: boolean; to?: Rect | null } = {}) {
+  minimizeCount.set(hwnd, (minimizeCount.get(hwnd) ?? 0) + 1);
+  if (opts.animate === false) return call('window.hide', { hwnd });
+  const w = useExternal.getState().windows[hwnd];
+  const to = opts.to !== undefined ? opts.to : w ? minimizeTargetOf(w, opts.extra) : null;
+  return call('window.minimize', to ? { hwnd, to } : { hwnd });
+}
+
+/**
+ * Brings a minimized window back out of the Dock: from `from` (a Dock tile), by
+ * default the window's own tile or its app's. The helper brings an animated
+ * window to the front when the animation ends; otherwise it is focused here.
+ */
+export async function restoreWindow(hwnd: number, from?: Rect | null) {
+  const w = useExternal.getState().windows[hwnd];
+  const src = from === undefined ? (w ? restoreSourceOf(w) : null) : from;
+  const before = minimizeCount.get(hwnd) ?? 0;
+  const r = (await call('window.restore', src ? { hwnd, from: src } : { hwnd })) as { ok?: boolean; animated?: boolean } | undefined;
+  if (r && r.animated) return r;
+  if ((minimizeCount.get(hwnd) ?? 0) !== before) return r;
+  return focusWindow(hwnd);
+}
+
+/** Shows one window of an app: out of the Dock if it is minimized, else to the front. */
+export function showWindow(w: ExternalWindowInfo) {
+  return w.minimized ? restoreWindow(w.hwnd) : focusWindow(w.hwnd);
+}
+
+/**
  * Clicking an app's Dock icon: bring its most recent window forward, or
- * un-minimize it. With `toggle`, clicking the app that is already in front
- * minimizes its windows.
+ * un-minimize it (out of the app's icon). With `toggle`, clicking the app that
+ * is already in front minimizes its windows.
  */
 export async function activateApp(app: ExtApp, toggle: boolean) {
   const visible = app.windows.filter((w) => !w.minimized);
@@ -174,19 +269,37 @@ export async function activateApp(app: ExtApp, toggle: boolean) {
   const isFront = app.windows.some((w) => w.hwnd === front);
   if (import.meta.env.DEV) console.info(`[dock] ${app.name}: front ${front}, windows ${app.windows.map((w) => `${w.hwnd}${w.minimized ? ' (minimized)' : ''}`).join(', ')}`);
   if (toggle && isFront && visible.length) {
-    for (const w of visible) await minimizeWindow(w.hwnd);
+    await minimizeApp(app);
     return;
   }
   const target = visible[0] ?? app.windows[0];
   if (!target) return;
-  if (target.minimized) await call('window.restore', { hwnd: target.hwnd });
+  if (target.minimized) {
+    await restoreWindow(target.hwnd, extAppTile(app) ?? undefined);
+    return;
+  }
   const r = await focusWindow(target.hwnd);
   if (import.meta.env.DEV) console.info(`[dock] focus ${target.hwnd}: ${JSON.stringify(r)}`);
 }
 
-/** Hide (minimize) every window of an app. Windows has no app-level hide. */
+/**
+ * Hide every window of an app (Hide, Hide Others). Windows has no app-level
+ * hide, so they are minimized, but plainly: a Mac does not Genie on Hide.
+ */
 export async function hideApp(app: ExtApp) {
-  for (const w of app.windows) if (!w.minimized) await minimizeWindow(w.hwnd);
+  for (const w of app.windows) if (!w.minimized) await minimizeWindow(w.hwnd, { animate: false });
+}
+
+/**
+ * Minimize every window of an app into the Dock (clicking the app in front),
+ * each into its own new tile. The tiles are worked out before the first
+ * minimize: once one is drawn in the Dock, counting it again would send the
+ * next window one slot too far.
+ */
+export async function minimizeApp(app: ExtApp) {
+  const visible = app.windows.filter((w) => !w.minimized);
+  const targets = visible.map((w, i) => minimizeTargetOf(w, i));
+  for (let i = 0; i < visible.length; i++) await minimizeWindow(visible[i].hwnd, { to: targets[i] });
 }
 
 /** Ask each window of the app to close, as if its close button was clicked. */
@@ -196,13 +309,33 @@ export async function quitApp(app: ExtApp) {
 
 // ------------------------------------------------------------ events
 
+function withoutKey<T>(rec: Record<number, T>, key: number): Record<number, T> {
+  if (!(key in rec)) return rec;
+  const { [key]: _gone, ...rest } = rec;
+  return rest;
+}
+
 function upsert(info: ExternalWindowInfo) {
   const st = useExternal.getState();
   const mru = st.mru.includes(info.hwnd) ? st.mru : [...st.mru, info.hwnd];
-  st.set({ windows: { ...st.windows, [info.hwnd]: info }, mru });
+  const was = st.windows[info.hwnd];
+  let minimizedAt = st.minimizedAt;
+  if (info.minimized && !was?.minimized) minimizedAt = { ...minimizedAt, [info.hwnd]: Date.now() };
+  else if (!info.minimized) minimizedAt = withoutKey(minimizedAt, info.hwnd);
+  st.set({ windows: { ...st.windows, [info.hwnd]: info }, mru, minimizedAt });
+  settleLaunch(info);
+}
+
+/** A window of an app that is starting has appeared: its Dock tile stops bouncing. */
+function settleLaunch(info: ExternalWindowInfo) {
+  const launching = useAppLaunch.getState().launching;
+  if (!Object.keys(launching).length) return;
+  const app = matchInstalledApp(info, useSystem.getState().externalApps);
+  if (app && app.target in launching) launchSettled(app.target);
 }
 
 function remove(hwnd: number) {
+  minimizeCount.delete(hwnd);
   const st = useExternal.getState();
   if (!(hwnd in st.windows)) return;
   const { [hwnd]: _gone, ...windows } = st.windows;
@@ -211,6 +344,7 @@ function remove(hwnd: number) {
     mru: st.mru.filter((h) => h !== hwnd),
     front: st.front === hwnd ? null : st.front,
     lastFront: st.lastFront === hwnd ? null : st.lastFront,
+    minimizedAt: withoutKey(st.minimizedAt, hwnd),
   });
 }
 
@@ -235,14 +369,21 @@ function onForeground(d: { hwnd: number; own: boolean; className: string; app: E
 
 export function startExternal(): () => void {
   let live = true;
+  // Launching an app that already has a window only brings it forward: no bounce.
+  setLaunchWatcher({ running: (target) => externalApps().some((a) => a.shortcut?.target === target && a.windows.length > 0) });
   void desktop()
     .helper('windows.list', {})
     .then((list: ExternalWindowInfo[]) => {
       if (!live || !Array.isArray(list)) return;
       // Listed top to bottom, which is a good first guess at recency.
       const windows: Record<number, ExternalWindowInfo> = {};
-      for (const w of list) windows[w.hwnd] = w;
-      useExternal.getState().set({ windows, mru: list.map((w) => w.hwnd) });
+      const minimizedAt: Record<number, number> = {};
+      list.forEach((w, i) => {
+        windows[w.hwnd] = w;
+        // Minimized before YourMac started: their tiles come first, in list order.
+        if (w.minimized) minimizedAt[w.hwnd] = i + 1;
+      });
+      useExternal.getState().set({ windows, mru: list.map((w) => w.hwnd), minimizedAt });
     })
     .catch((err: Error) => console.warn(`[external] windows.list: ${err.message}`));
   const off = desktop().onEvent((evt) => {
@@ -265,6 +406,7 @@ export function startExternal(): () => void {
   });
   return () => {
     live = false;
+    setLaunchWatcher(null);
     off();
   };
 }

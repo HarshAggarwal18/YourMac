@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { isInternalAppShown } from '../../apps/availability';
 import { APPS } from '../../apps/registry';
 import { AppIcon, NativeAppIcon } from '../../icons/AppIcon';
+import { launchApp } from '../../system/appLaunch';
 import { recordLaunch } from '../../system/frecency';
-import { native } from '../../system/native';
 import { compareNames, rankApps } from '../../system/search';
 import { sys, useSystem } from '../../system/store';
 import { useSurfaceWindow } from '../../system/surface';
@@ -48,7 +48,8 @@ function LaunchpadView({ closing }: { closing: boolean }) {
       key: `ext:${a.target}`,
       name: a.name,
       icon: <NativeAppIcon src={a.icon} size={256} />,
-      open: () => void native?.apps.launch(a.target),
+      // Its Dock tile bounces until the app's first window appears.
+      open: () => void launchApp(a.target).catch((err: Error) => sys().notify({ appId: 'finder', title: `“${a.name}” couldn’t be opened`, body: err.message })),
     }));
     const all = [...builtin, ...ext];
     if (!q.trim()) return all.sort((a, b) => compareNames(a.name, b.name));

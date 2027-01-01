@@ -3,6 +3,7 @@ import { isInternalAppShown } from '../../apps/availability';
 import { APPS } from '../../apps/registry';
 import { PANES } from '../../apps/settings/panes';
 import { AppIcon, NativeAppIcon } from '../../icons/AppIcon';
+import { launchApp } from '../../system/appLaunch';
 import { convert, evaluate, formatNumber, looksLikeMath } from '../../system/calc';
 import { formatSize, fs, kindOf, paths, TEXT_EXT, type FsEntry } from '../../system/fs';
 import { frecencyBoost, recordLaunch } from '../../system/frecency';
@@ -204,7 +205,7 @@ function SpotlightPanel({ closing }: { closing: boolean }) {
           title: a.name,
           icon: <NativeAppIcon src={a.icon} size={22} />,
           score: sc,
-          run: opened(() => void native?.apps.launch(a.target)),
+          run: opened(() => void launchApp(a.target).catch((err: Error) => sys().notify({ appId: 'finder', title: `“${a.name}” couldn’t be opened`, body: err.message }))),
           preview: (
             <div className="sp-preview-item">
               <NativeAppIcon src={a.icon} size={128} />

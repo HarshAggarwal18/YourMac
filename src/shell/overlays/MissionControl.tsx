@@ -26,10 +26,12 @@ export function MissionControl() {
   // Compute target rects for the windows; Window reads them from the shell store.
   useLayoutEffect(() => {
     if (!open) {
-      useShell.getState().set({ mission: null, missionHover: null });
+      useShell.getState().set({ mission: null, missionHover: null, exposeApp: null });
       return;
     }
-    const app = activeAppId({ focusedId, windows });
+    // App Exposé: the app chosen with "Show All Windows" in the Dock, else the app in front.
+    const chosen = useShell.getState().exposeApp;
+    const app = chosen?.kind === 'int' ? chosen.appId : activeAppId({ focusedId, windows });
     const list = Object.values(windows).filter(
       (w) =>
         w.spaceId === currentSpace &&

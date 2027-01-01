@@ -1,4 +1,5 @@
 import { appForExtension } from '../apps/registry';
+import { launchApp } from '../system/appLaunch';
 import { fs, paths, type FsEntry } from '../system/fs';
 import { native } from '../system/native';
 import { settings } from '../system/settings';
@@ -13,7 +14,8 @@ export function openEntry(e: Pick<FsEntry, 'path' | 'kind' | 'app' | 'external' 
     return;
   }
   if (e.external) {
-    void native?.apps.launch(e.external);
+    const name = e.name.replace(/\.(lnk|exe|url|appref-ms)$/i, '');
+    void launchApp(e.external).catch((err: Error) => s.notify({ appId: 'finder', title: `“${name}” couldn’t be opened`, body: err.message }));
     return;
   }
   if (e.kind === 'dir') {

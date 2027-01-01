@@ -63,7 +63,7 @@ async function showDesktop(on: boolean) {
       minimizedByUs = Object.values(useExternal.getState().windows)
         .filter((w) => !w.minimized)
         .map((w) => w.hwnd);
-      for (const h of minimizedByUs) await minimizeWindow(h);
+      for (const h of minimizedByUs) await minimizeWindow(h, { animate: false });
     }
     return;
   }
