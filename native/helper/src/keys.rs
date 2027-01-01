@@ -208,9 +208,24 @@ const CHORDS: &[(Hotkey, Mods, u32)] = &[
     ),
 ];
 
-/// Ctrl+Alt+Shift+Backspace: restore Windows immediately and quit. Always active
-/// while the hook runs, whatever the enabled mask says.
-const EMERGENCY: (Mods, u32) = (Mods::new(true, true, true, false), VK_BACK);
+/// The key above Tab, by scan code: ` on US layouts, ^ on German, ² on French.
+/// Alt+<that key> cycles an app's windows whatever character it types, like the
+/// Mac's ⌘`, so the hook reports it as VK_OEM_3 on every layout.
+pub const SCAN_ABOVE_TAB: u32 = 0x29;
+/// A virtual-key code no shortcut uses.
+pub const VK_NONE: u32 = 0xFF;
+
+/// The virtual-key code the shortcut machine sees for a physical key.
+pub fn canonical_vk(vk: u32, scan: u32, extended: bool) -> u32 {
+    if scan == SCAN_ABOVE_TAB && !extended {
+        VK_OEM_3
+    } else if vk == VK_OEM_3 {
+        // VK_OEM_3 somewhere else (Ö on German, ' on UK): not the key above Tab.
+        VK_NONE
+    } else {
+        vk
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum KeyEventOut {
@@ -313,6 +328,18 @@ impl Machine {
         }
     }
 
+    /// Ctrl+Alt+Shift+Backspace: restore Windows immediately and quit. Always active
+    /// while the hook runs, whatever the enabled mask says. It matches the keys held
+    /// with either Ctrl and either Alt, Right Alt included even where it is AltGr,
+    /// so it works on every layout; AltGr+Shift+Backspace types nothing anyway.
+    fn is_emergency(&self, vk: u32) -> bool {
+        vk == VK_BACK
+            && self.ctrl()
+            && (self.lalt || self.ralt)
+            && (self.lshift || self.rshift)
+            && !self.win_held()
+    }
+
     fn win_held(&self) -> bool {
         self.lwin || self.rwin
     }
@@ -401,7 +428,7 @@ impl Machine {
         let repeat = self.swallowed.contains(&vk);
         let mods = self.mods();
 
-        if (mods, vk) == EMERGENCY {
+        if self.is_emergency(vk) {
             if !repeat {
                 out.events.push(KeyEventOut::Emergency);
             }
@@ -901,6 +928,46 @@ mod tests {
         let o = press(&mut m, VK_BACK);
         assert_eq!(o.events, vec![KeyEventOut::Emergency]);
         assert!(o.swallow);
+    }
+
+    #[test]
+    fn emergency_exit_works_with_right_alt_and_altgr() {
+        for (ctrl, alt) in [
+            (VK_LCONTROL, VK_RMENU),
+            (VK_RCONTROL, VK_RMENU),
+            (VK_RCONTROL, VK_LMENU),
+        ] {
+            let mut m = Machine::new();
+            press(&mut m, ctrl);
+            press(&mut m, alt);
+            press(&mut m, VK_RSHIFT);
+            let o = press(&mut m, VK_BACK);
+            assert_eq!(o.events, vec![KeyEventOut::Emergency], "{ctrl:#x}+{alt:#x}");
+            assert!(o.swallow);
+        }
+        // Not without Shift, and not with the Windows key.
+        let mut m = Machine::new();
+        press(&mut m, VK_LCONTROL);
+        press(&mut m, VK_RMENU);
+        assert!(press(&mut m, VK_BACK).events.is_empty());
+        let mut m = Machine::new();
+        press(&mut m, VK_LWIN);
+        press(&mut m, VK_LCONTROL);
+        press(&mut m, VK_LMENU);
+        press(&mut m, VK_LSHIFT);
+        assert!(press(&mut m, VK_BACK).events.is_empty());
+    }
+
+    #[test]
+    fn the_key_above_tab_is_found_by_scan_code() {
+        // US: VK_OEM_3 on scan 0x29.
+        assert_eq!(canonical_vk(VK_OEM_3, SCAN_ABOVE_TAB, false), VK_OEM_3);
+        // German: ^ is VK_OEM_5 on scan 0x29, and Ö is VK_OEM_3 on scan 0x27.
+        assert_eq!(canonical_vk(0xDC, SCAN_ABOVE_TAB, false), VK_OEM_3);
+        assert_eq!(canonical_vk(VK_OEM_3, 0x27, false), VK_NONE);
+        // Everything else is unchanged.
+        assert_eq!(canonical_vk(VK_TAB, 0x0F, false), VK_TAB);
+        assert_eq!(canonical_vk(VK_LWIN, 0x5B, true), VK_LWIN);
     }
 
     #[test]

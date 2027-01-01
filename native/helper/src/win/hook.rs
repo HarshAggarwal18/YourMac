@@ -84,7 +84,8 @@ unsafe extern "system" fn proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     }
     let msg = wp.0 as u32;
     let down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
-    let vk = k.vkCode;
+    // LLKHF_EXTENDED is bit 0 of the flags.
+    let vk = crate::keys::canonical_vk(k.vkCode, k.scanCode, k.flags.0 & 1 != 0);
     let outcome = MACHINE.with(|m| {
         let mut m = m.borrow_mut();
         m.enabled = ENABLED.load(Ordering::Relaxed);
