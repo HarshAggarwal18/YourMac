@@ -451,6 +451,7 @@ export function Dock() {
                 data-key={it.key}
                 onPointerDown={startDrag(it)}
                 onClick={(e) => {
+                  if (import.meta.env.DEV && isShellMode) console.info(`[dock] click ${it.key}`);
                   if (it.kind === 'app') clickApp(it.appId);
                   else if (it.kind === 'external' && it.app) void activateApp(it.app, clickMinimizes);
                   else if (it.kind === 'external') void native?.apps.launch(it.target);

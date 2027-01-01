@@ -687,12 +687,19 @@ async function main() {
 
   await check('clicking Notepad in the Dock brings it to the front and the menu bar follows', async () => {
     if (!npKey) skip('no Notepad Dock item');
-    // Start from a YourMac window in front.
-    if (finderName) await H((i) => window.__yourmacDebug.system.getState().focus(i), finderName.slice(4));
-    await sleep(500);
     const dock = await surface('dock');
-    await osClick(dock, npSel());
-    const fg = await until('Windows to put Notepad in front', fgIsNotepad, 5000);
+    // Three rounds, each from a YourMac window in front, to catch a click that
+    // only sometimes goes wrong.
+    let fg = null;
+    for (let round = 1; round <= (finderName ? 3 : 1); round++) {
+      if (finderName) {
+        await H((i) => window.__yourmacDebug.system.getState().focus(i), finderName.slice(4));
+        await until(`round ${round}: Finder in front before the click`, async () => (await nativeWin(finderName))?.focused && !(await fgIsNotepad()), 4000);
+        await sleep(300);
+      }
+      await osClick(dock, npSel());
+      fg = await until(`round ${round}: Windows to put Notepad in front`, fgIsNotepad, 5000);
+    }
     const menubar = await surface('menubar');
     const name = await until('the menu bar to show Notepad', async () => {
       const t = await menubar.evaluate(() => document.querySelector('.menubar-title.app-name')?.textContent?.trim());

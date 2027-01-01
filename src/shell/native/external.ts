@@ -143,7 +143,9 @@ export const zoomWindow = (hwnd: number) => call('window.zoom', { hwnd });
  */
 export async function activateApp(app: ExtApp, toggle: boolean) {
   const visible = app.windows.filter((w) => !w.minimized);
-  const isFront = app.windows.some((w) => w.hwnd === useExternal.getState().front);
+  const front = useExternal.getState().front;
+  const isFront = app.windows.some((w) => w.hwnd === front);
+  if (import.meta.env.DEV) console.info(`[dock] ${app.name}: front ${front}, windows ${app.windows.map((w) => `${w.hwnd}${w.minimized ? ' (minimized)' : ''}`).join(', ')}`);
   if (toggle && isFront && visible.length) {
     for (const w of visible) await minimizeWindow(w.hwnd);
     return;
@@ -151,7 +153,8 @@ export async function activateApp(app: ExtApp, toggle: boolean) {
   const target = visible[0] ?? app.windows[0];
   if (!target) return;
   if (target.minimized) await call('window.restore', { hwnd: target.hwnd });
-  await focusWindow(target.hwnd);
+  const r = await focusWindow(target.hwnd);
+  if (import.meta.env.DEV) console.info(`[dock] focus ${target.hwnd}: ${JSON.stringify(r)}`);
 }
 
 /** Hide (minimize) every window of an app. Windows has no app-level hide. */
