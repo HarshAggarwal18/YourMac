@@ -1,0 +1,107 @@
+.wallpaper {
+  position: absolute;
+  inset: 0;
+  transition: opacity 0.6s;
+}
+.wallpaper-layer {
+  position: absolute;
+  inset: 0;
+  transition: opacity 0.8s ease;
+}
+
+.desktop-icons {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+.desktop-icon {
+  position: absolute;
+  width: 96px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding-top: 2px;
+}
+.desktop-icon-img {
+  width: 72px;
+  height: 72px;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.desktop-icon.selected .desktop-icon-img {
+  background: rgba(0, 0, 0, 0.26);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.2);
+}
+.desktop-icon.drop-target .desktop-icon-img {
+  background: rgba(255, 255, 255, 0.3);
+}
+.desktop-icon-label {
+  max-width: 92px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 15px;
+  text-align: center;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7), 0 0 1px rgba(0, 0, 0, 0.5);
+  word-break: break-word;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.desktop-icon.selected .desktop-icon-label {
+  background: var(--accent);
+  text-shadow: none;
+}
+.tag-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 4px;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.7);
+}
+.thumb {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.thumb img {
+  max-width: 100%;
+  max-height: 100%;
+  border: 2px solid #fff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  object-fit: contain;
+}
+.rename-field {
+  width: 92px;
+  resize: none;
+  border: 0;
+  border-radius: 3px;
+  padding: 1px 3px;
+  font-size: 12px;
+  line-height: 15px;
+  text-align: center;
+  background: var(--window-bg);
+  color: var(--text);
+  box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.55);
+  overflow: hidden;
+}
+.select-band {
+  position: absolute;
+  background: rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  pointer-events: none;
+}
+
+.screen-filter {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 200000;
+}

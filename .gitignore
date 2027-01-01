@@ -1,9 +1,21 @@
+node_modules/
+dist/
+release/
+test-results/
+playwright-report/
+*.log
+.DS_Store
+# legacy Blood build outputs
 .blood/
 *.exe
 *.dll
 *.pdb
-*.lib
-*.exp
-*.o
-*.obj
-/tide
+*.tsbuildinfo
+
+# Native helper build output
+build/native/
+native/helper/target/
+
+# Output of tests/windows/shell-e2e.cjs
+shell-e2e/
+shell-e2e.jsonl

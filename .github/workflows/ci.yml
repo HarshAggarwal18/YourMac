@@ -1,0 +1,237 @@
+name: CI
+
+on:
+  push:
+    # Work branches get the full test run too, including the Windows jobs.
+    branches: [main, 'claude/**']
+  pull_request:
+  # Publishing a release builds every download and attaches it to the release.
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npx playwright test --trace off
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web
+          path: dist
+
+  # The native Windows helper: unit tests, lint, and a live selftest on the
+  # runner's real Windows desktop. Results become annotations on the PR.
+  helper:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: native/helper
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Rust toolchain
+        run: |
+          rustup component add clippy rustfmt
+          rustc --version
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            native/helper/target
+          key: helper-${{ runner.os }}-${{ hashFiles('native/helper/Cargo.lock') }}
+      - name: Format
+        run: cargo fmt --check
+      - name: Lint
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Unit tests
+        run: cargo test --locked
+      - name: Build
+        run: cargo build --release --locked
+      - name: Selftest on the runner's desktop
+        id: selftest
+        shell: cmd
+        timeout-minutes: 5
+        continue-on-error: true
+        run: |
+          target\release\yourmac-helper.exe --selftest > selftest.jsonl
+          set code=%ERRORLEVEL%
+          type selftest.jsonl
+          exit /b %code%
+      - name: Report selftest
+        if: always()
+        run: node ../../scripts/annotate-selftest.mjs selftest.jsonl
+      - name: Restore Windows state whatever happened
+        if: always()
+        run: target\release\yourmac-helper.exe --restore
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: helper
+          path: |
+            native/helper/target/release/yourmac-helper.exe
+            native/helper/selftest.jsonl
+
+  shell-e2e:
+    # YourMac as the desktop on a real Windows desktop: real clicks and key
+    # presses, Notepad as a real Windows program, taskbar restore after a crash.
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            native/helper/target
+          key: helper-${{ runner.os }}-${{ hashFiles('native/helper/Cargo.lock') }}
+      - run: npm ci
+      - name: Build the native helper
+        run: npm run helper
+      # The test starts its own Vite dev server: processes started in one step
+      # do not outlive it on Windows runners.
+      - name: Shell mode end to end
+        id: e2e
+        continue-on-error: true
+        timeout-minutes: 12
+        shell: cmd
+        run: |
+          node tests\windows\shell-e2e.cjs > shell-e2e.jsonl
+          set code=%ERRORLEVEL%
+          findstr /v /c:"jpeg" shell-e2e.jsonl
+          exit /b %code%
+      - name: Report
+        if: always()
+        run: node scripts/annotate-selftest.mjs shell-e2e.jsonl "Shell mode e2e"
+      # Three screenshots per step: a step may publish at most 10 notices.
+      - name: Screenshots 1-3
+        if: always()
+        run: node scripts/annotate-selftest.mjs shell-e2e.jsonl "Shell mode e2e" --screenshots=0-2
+      - name: Screenshots 4-6
+        if: always()
+        run: node scripts/annotate-selftest.mjs shell-e2e.jsonl "Shell mode e2e" --screenshots=3-5
+      - name: Screenshots 7-9
+        if: always()
+        run: node scripts/annotate-selftest.mjs shell-e2e.jsonl "Shell mode e2e" --screenshots=6-8
+      - name: Restore Windows state whatever happened
+        if: always()
+        run: build\native\yourmac-helper.exe --restore
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shell-e2e
+          path: |
+            shell-e2e/
+            shell-e2e.jsonl
+
+  windows:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run dist:win
+        env:
+          # No code-signing certificate: the installer is unsigned.
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: The helper is packaged
+        shell: pwsh
+        run: |
+          $h = 'release\win-unpacked\resources\native\yourmac-helper.exe'
+          if (-not (Test-Path $h)) { Write-Output "::error::$h is missing from the package"; exit 1 }
+          & $h --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            release/YourMac-*-Setup.exe
+            release/YourMac-*-win.zip
+
+  linux:
+    if: github.event_name == 'release'
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run dist:linux
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: release/YourMac-*.AppImage
+
+  pages:
+    if: github.ref == 'refs/heads/main'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: web
+          path: dist
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+      - id: deploy
+        uses: actions/deploy-pages@v4
+
+  release:
+    if: github.event_name == 'release'
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Collect the downloads
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          mkdir out
+          cp artifacts/windows/* artifacts/linux/* out/
+          (cd artifacts/web && zip -qr "../../out/YourMac-${TAG#v}-web.zip" .)
+          (cd out && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
+      - name: Attach them to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" out/* --clobber
