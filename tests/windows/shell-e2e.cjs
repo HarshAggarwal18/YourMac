@@ -1,0 +1,511 @@
+/**
+ * Shell mode, end to end, on a real Windows desktop (GitHub's windows-latest
+ * runner in CI). Starts YourMac as the desktop with the native helper, then
+ * drives it the way a person would: real mouse clicks on the Dock, real key
+ * presses for the global shortcuts, Notepad as a real Windows program. Windows
+ * state (foreground window, taskbar, work area) is read independently of
+ * YourMac by tests/windows/input.ps1.
+ *
+ * Prints one JSON line per check ({test, ok, detail}), screenshots as
+ * {screenshot, jpeg} and a {summary} line: the format scripts/annotate-selftest.mjs
+ * reads. Full-size screenshots go to ./shell-e2e/.
+ *
+ * Needs the Vite dev server (npm run dev) for the test hooks, which only exist
+ * in development builds. On Linux the checks that need Windows are skipped.
+ *
+ *   node tests/windows/shell-e2e.cjs
+ */
+'use strict';
+const { _electron } = require('@playwright/test');
+const { spawn, execFileSync } = require('node:child_process');
+const fs = require('node:fs');
+const path = require('node:path');
+const readline = require('node:readline');
+
+const ROOT = path.join(__dirname, '..', '..');
+const OUT = process.env.E2E_OUT || path.join(ROOT, 'shell-e2e');
+const DEV_URL = process.env.YOURMAC_DEV_URL || 'http://localhost:5173';
+const IS_WIN = process.platform === 'win32';
+const VK = { ctrl: 'A2', shift: 'A0', alt: 'A4', win: '5B', tab: '09', space: '20', esc: '1B', back: '08', d: '44' };
+
+fs.mkdirSync(OUT, { recursive: true });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const started = Date.now();
+const counts = { passed: 0, failed: 0, skipped: 0 };
+const emit = (o) => console.log(JSON.stringify(o));
+
+class Skip extends Error {}
+const skip = (why) => {
+  throw new Skip(why);
+};
+
+async function check(name, fn, opts = {}) {
+  if (opts.windowsOnly && !IS_WIN) {
+    counts.skipped++;
+    return emit({ test: name, ok: null, skipped: true, detail: 'needs Windows' });
+  }
+  try {
+    const detail = await fn();
+    counts.passed++;
+    emit({ test: name, ok: true, detail: detail ?? '' });
+    return true;
+  } catch (err) {
+    if (err instanceof Skip) {
+      counts.skipped++;
+      emit({ test: name, ok: null, skipped: true, detail: err.message });
+    } else {
+      counts.failed++;
+      emit({ test: name, ok: false, detail: String((err && err.stack) || err).slice(0, 1500) });
+    }
+    return false;
+  }
+}
+
+/** Polls fn until it returns something truthy. */
+async function until(what, fn, timeout = 8000, every = 150) {
+  const end = Date.now() + timeout;
+  let last;
+  while (Date.now() < end) {
+    try {
+      last = await fn();
+      if (last) return last;
+    } catch (err) {
+      last = err;
+    }
+    await sleep(every);
+  }
+  const why = last instanceof Error ? last.message : last === undefined ? '' : JSON.stringify(last);
+  throw new Error(`timed out after ${timeout} ms waiting for ${what}${why ? ` (last: ${why.slice(0, 300)})` : ''}`);
+}
+
+// ----------------------------------------------------------------- Windows side
+
+class Input {
+  constructor() {
+    this.queue = [];
+    if (!IS_WIN) return;
+    this.proc = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'input.ps1')], {
+      stdio: ['pipe', 'pipe', 'inherit'],
+    });
+    readline.createInterface({ input: this.proc.stdout }).on('line', (line) => {
+      const next = this.queue.shift();
+      if (next) next(line);
+    });
+  }
+  cmd(line, timeout = 45000) {
+    if (!this.proc) return Promise.reject(new Error('the input driver needs Windows'));
+    return new Promise((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error(`input driver timed out on "${line}"`)), timeout);
+      this.queue.push((out) => {
+        clearTimeout(t);
+        try {
+          const o = JSON.parse(out);
+          if (o.error) reject(new Error(`input driver: ${o.error}`));
+          else resolve(o);
+        } catch {
+          reject(new Error(`input driver said: ${out}`));
+        }
+      });
+      this.proc.stdin.write(`${line}\n`);
+    });
+  }
+  chord(...names) {
+    return this.cmd(`chord ${names.map((n) => VK[n] || n).join('+')}`);
+  }
+  close() {
+    this.proc?.stdin.end();
+  }
+}
+
+// ----------------------------------------------------------------- YourMac side
+
+let app = null;
+let host = null;
+let info = null;
+const input = new Input();
+
+async function launch() {
+  app = await _electron.launch({
+    // Linux CI containers run as root, where Chromium needs --no-sandbox.
+    args: IS_WIN ? ['.'] : ['.', '--no-sandbox'],
+    cwd: ROOT,
+    env: { ...process.env, YOURMAC_SHELL: '1', YOURMAC_DEV_URL: DEV_URL },
+    timeout: 90000,
+  });
+  host = await until('the host page', async () => (await pages()).find((p) => p.host)?.page, 60000, 500);
+  await until('the desktop', () => H(() => window.__yourmacDebug?.system.getState().phase === 'desktop'), 30000);
+  info = await H(() => window.yourmac.desktop.info());
+}
+
+async function pages() {
+  const out = [];
+  for (const page of app.windows()) {
+    const p = await page
+      .evaluate(() => ({ name: window.name, surface: document.documentElement.dataset.surface || '', host: !!window.__yourmacDebug }))
+      .catch(() => null);
+    if (p) out.push({ page, ...p });
+  }
+  return out;
+}
+
+const H = (fn, arg) => host.evaluate(fn, arg);
+const store = (expr) => host.evaluate(`(() => { const d = window.__yourmacDebug; return (${expr}); })()`);
+const primaryId = () => String(info.displays.find((d) => d.primary)?.id ?? info.displays[0].id);
+const surface = async (kind) => {
+  const name = `surface:${kind}:${primaryId()}`;
+  return until(name, async () => (await pages()).find((p) => p.name === name)?.page, 10000);
+};
+
+/** Centre of the element, in physical screen pixels, for a real mouse click. */
+async function screenPoint(page, selector) {
+  const p = await page.evaluate((sel) => {
+    const el = document.querySelector(sel);
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { x: Math.round(window.screenX + r.left + r.width / 2), y: Math.round(window.screenY + r.top + r.height / 2) };
+  }, selector);
+  if (!p) throw new Error(`nothing matches ${selector}`);
+  return app.evaluate(({ screen }, pt) => (process.platform === 'win32' ? screen.dipToScreenPoint(pt) : pt), p);
+}
+
+/** Moves the real pointer onto the element (so the Dock magnifies and takes the mouse), then clicks it. */
+async function osClick(page, selector) {
+  let p = await screenPoint(page, selector);
+  await input.cmd(`move ${p.x} ${p.y}`);
+  await sleep(450);
+  p = await screenPoint(page, selector);
+  await input.cmd(`click ${p.x} ${p.y}`);
+  return p;
+}
+
+async function screenshot(name) {
+  const shot = await app.evaluate(async ({ desktopCapturer, screen }) => {
+    const d = screen.getPrimaryDisplay();
+    const size = { width: Math.round(d.size.width * d.scaleFactor), height: Math.round(d.size.height * d.scaleFactor) };
+    const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: size });
+    const src = sources.find((s) => s.display_id === String(d.id)) || sources[0];
+    if (!src) return null;
+    return { png: src.thumbnail.toPNG().toString('base64'), jpeg: src.thumbnail.resize({ width: 640 }).toJPEG(55).toString('base64') };
+  });
+  if (!shot) return;
+  fs.writeFileSync(path.join(OUT, `${name}.png`), Buffer.from(shot.png, 'base64'));
+  emit({ screenshot: name, jpeg: shot.jpeg });
+}
+
+/** The BrowserWindow of a YourMac window (frame name win:<id>), seen from the main process. */
+const nativeWin = (name) =>
+  app.evaluate(({ BrowserWindow }, n) => {
+    const w = BrowserWindow.getAllWindows().find((x) => x.webContents.mainFrame.name === n);
+    return w ? { visible: w.isVisible(), focused: w.isFocused(), minimized: w.isMinimized(), bounds: w.getBounds(), title: w.getTitle() } : null;
+  }, name);
+
+const notepad = () => store(`Object.values(d.external.getState().windows).find((w) => /notepad\\.exe$/i.test(w.exe || ''))`);
+const fgIsNotepad = async () => {
+  const fg = await input.cmd('fg');
+  return /notepad/i.test(fg.className) || /notepad/i.test(fg.title) ? fg : null;
+};
+const sameRect = (a, b, tol = 2) => a.every((v, i) => Math.abs(v - b[i]) <= tol);
+
+// ----------------------------------------------------------------- checks
+
+async function main() {
+  emit({ info: 'environment', platform: process.platform, node: process.version, devUrl: DEV_URL });
+  const baseline = IS_WIN ? await input.cmd('shell') : null;
+  if (baseline) emit({ info: 'baseline', ...baseline });
+
+  const up = await check('shell mode starts with the helper', async () => {
+    await launch();
+    if (IS_WIN && !info.helper) throw new Error(`the helper is not running: ${JSON.stringify(info)}`);
+    return { helper: info.helper, displays: info.displays.map((d) => ({ id: d.id, bounds: d.bounds, workArea: d.workArea, scale: d.scaleFactor })) };
+  });
+  if (!up) return;
+
+  await check('menu bar, Dock, desktop and overlay windows on every display', async () => {
+    const want = info.displays.flatMap((d) => ['desktop', 'menubar', 'dock', 'overlay'].map((k) => `surface:${k}:${d.id}`));
+    const have = await until('every surface window', async () => {
+      const names = (await pages()).map((p) => p.name);
+      return want.every((w) => names.includes(w)) && names;
+    }, 20000);
+    const menubar = await surface('menubar');
+    const geo = await menubar.evaluate(() => ({ x: window.screenX, y: window.screenY, w: window.innerWidth, h: window.innerHeight }));
+    const d = info.displays.find((x) => String(x.id) === primaryId());
+    if (geo.h !== info.menubarHeight || geo.y !== d.bounds.y || geo.w !== d.bounds.width) throw new Error(`menu bar window at ${JSON.stringify(geo)}, display ${JSON.stringify(d.bounds)}`);
+    return { surfaces: have.filter((n) => n.startsWith('surface:')).length, menubar: geo };
+  });
+
+  await check('the menu bar and Dock reserve screen space (AppBars)', async () => {
+    const r = await until('a work area without the menu bar and Dock', async () => {
+      const d = await app.evaluate(({ screen }) => {
+        const p = screen.getPrimaryDisplay();
+        return { bounds: p.bounds, workArea: p.workArea };
+      });
+      const top = d.workArea.y - d.bounds.y;
+      const bottom = d.bounds.y + d.bounds.height - (d.workArea.y + d.workArea.height);
+      return top >= info.menubarHeight && bottom >= 30 ? { ...d, top, bottom } : null;
+    }, 12000);
+    return { ...r, windows: await input.cmd('shell') };
+  }, { windowsOnly: true });
+
+  await check('the Windows taskbar is hidden while YourMac is the desktop', async () => {
+    const s = await until('the taskbar to hide', async () => {
+      const st = await input.cmd('shell');
+      return !st.taskbarVisible && st.autoHide ? st : null;
+    }, 8000);
+    return { windows: s, helper: await H(() => window.yourmac.desktop.helper('taskbar.status')) };
+  }, { windowsOnly: true });
+
+  await sleep(1500);
+  await screenshot('01-desktop');
+
+  // ---- a YourMac app is a real window
+  let finderName = null;
+  await check('Finder opens from the Dock as its own native window', async () => {
+    const dock = await surface('dock');
+    if (IS_WIN) await osClick(dock, '.dock-item[data-key="app:finder"]');
+    else await dock.click('.dock-item[data-key="app:finder"]');
+    const p = await until('a Finder window', async () => {
+      for (const x of await pages()) {
+        if (x.name.startsWith('win:') && (await x.page.evaluate(() => !!document.querySelector('[data-testid="finder"]')).catch(() => false))) return x;
+      }
+      return null;
+    }, 10000);
+    finderName = p.name;
+    const w = await until('the Finder window to be shown and focused', async () => {
+      const n = await nativeWin(p.name);
+      return n && n.visible && n.focused ? n : null;
+    }, 6000);
+    const fg = IS_WIN ? await input.cmd('fg') : null;
+    if (fg && fg.title !== w.title) throw new Error(`Windows says ${JSON.stringify(fg)} is in front, not ${w.title}`);
+    return { window: p.name, native: w, foreground: fg };
+  });
+
+  await check('minimize and restore go through Windows', async () => {
+    if (!finderName) skip('no Finder window');
+    const id = finderName.slice(4);
+    await H((i) => window.__yourmacDebug.system.getState().minimize(i), id);
+    await until('Windows to minimize it', async () => (await nativeWin(finderName))?.minimized, 5000);
+    await H((i) => window.__yourmacDebug.system.getState().restore(i), id);
+    const w = await until('Windows to restore and focus it', async () => {
+      const n = await nativeWin(finderName);
+      return n && !n.minimized && n.visible && n.focused ? n : null;
+    }, 5000);
+    return w;
+  });
+
+  // ---- a Windows program is first-class
+  let np = null;
+  await check('a Windows program (Notepad) is tracked', async () => {
+    spawn('notepad.exe', [], { detached: true, stdio: 'ignore' }).unref();
+    np = await until('Notepad in YourMac’s window list', notepad, 15000);
+    return { hwnd: np.hwnd, exe: np.exe, title: np.title, className: np.className, bounds: np.bounds };
+  }, { windowsOnly: true });
+
+  let npKey = null;
+  await check('Notepad has a Dock icon with a running dot', async () => {
+    if (!np) skip('Notepad was not tracked');
+    const dock = await surface('dock');
+    const item = await until('a Notepad Dock item', () =>
+      dock.evaluate(() => {
+        const el = [...document.querySelectorAll('.dock-item')].find((x) => /notepad/i.test(x.getAttribute('data-key') || ''));
+        return el ? { key: el.getAttribute('data-key'), dot: !!el.querySelector('.dock-dot'), label: el.querySelector('.dock-label')?.textContent } : null;
+      }), 8000);
+    if (!item.dot) throw new Error(`no running dot: ${JSON.stringify(item)}`);
+    npKey = item.key;
+    return item;
+  }, { windowsOnly: true });
+
+  const npSel = () => `.dock-item[data-key="${npKey.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"]`;
+
+  await check('clicking Notepad in the Dock brings it to the front and the menu bar follows', async () => {
+    if (!npKey) skip('no Notepad Dock item');
+    // Start from a YourMac window in front.
+    if (finderName) await H((i) => window.__yourmacDebug.system.getState().focus(i), finderName.slice(4));
+    await sleep(500);
+    const dock = await surface('dock');
+    await osClick(dock, npSel());
+    const fg = await until('Windows to put Notepad in front', fgIsNotepad, 5000);
+    const menubar = await surface('menubar');
+    const name = await until('the menu bar to show Notepad', async () => {
+      const t = await menubar.evaluate(() => document.querySelector('.menubar-title.app-name')?.textContent?.trim());
+      return /notepad/i.test(t || '') ? t : null;
+    }, 4000);
+    await screenshot('02-notepad-front');
+    return { foreground: fg, menubar: name };
+  }, { windowsOnly: true });
+
+  await check('clicking the app in front minimizes it, and clicking again restores it', async () => {
+    if (!npKey) skip('no Notepad Dock item');
+    const dock = await surface('dock');
+    await osClick(dock, npSel());
+    await until('Notepad to minimize', async () => (await notepad())?.minimized, 5000);
+    await osClick(dock, npSel());
+    await until('Notepad to come back', async () => {
+      const w = await notepad();
+      return w && !w.minimized;
+    }, 5000);
+    return { foreground: await until('Notepad in front', fgIsNotepad, 4000) };
+  }, { windowsOnly: true });
+
+  // ---- global shortcuts while a Windows program is in front
+  await check('Alt+Space opens Spotlight while Notepad is in front, Esc hands focus back', async () => {
+    if (!np) skip('Notepad was not tracked');
+    await until('Notepad in front', fgIsNotepad, 4000);
+    await input.chord('alt', 'space');
+    await until('Spotlight', () => store(`d.system.getState().overlay === 'spotlight'`), 4000);
+    await sleep(400);
+    await screenshot('03-spotlight-over-notepad');
+    const over = await input.cmd('fg');
+    await input.chord('esc');
+    await until('Spotlight to close', () => store(`d.system.getState().overlay === null`), 4000);
+    const back = await until('Notepad back in front', fgIsNotepad, 4000);
+    return { whileOpen: over, after: back };
+  }, { windowsOnly: true });
+
+  await check('Alt+Tab switches between Notepad and a YourMac window', async () => {
+    if (!np || !finderName) skip('needs Notepad and Finder');
+    await until('Notepad in front', fgIsNotepad, 4000);
+    await input.cmd(`down ${VK.alt}`);
+    await input.chord('tab');
+    let sw;
+    try {
+      sw = await until('the app switcher', () => store(`(() => { const s = d.switcher.getState(); return s.open && { index: s.index, items: s.items.map((i) => i.kind === 'internal' ? i.appId : i.app.name) }; })()`), 4000);
+      await sleep(300);
+      await screenshot('04-switcher');
+    } finally {
+      await input.cmd(`up ${VK.alt}`);
+    }
+    const finder = await until('the Finder window in front', async () => {
+      const n = await nativeWin(finderName);
+      const fg = await input.cmd('fg');
+      return n && n.focused && fg.title === n.title ? fg : null;
+    }, 4000);
+    await input.cmd(`down ${VK.alt}`);
+    await input.chord('tab');
+    await input.cmd(`up ${VK.alt}`);
+    const back = await until('Notepad back in front', fgIsNotepad, 4000);
+    return { switcher: sw, first: finder.title, second: back.title };
+  }, { windowsOnly: true });
+
+  await check('Win+Tab opens Mission Control with live previews of both kinds of window', async () => {
+    if (!np || !finderName) skip('needs Notepad and Finder');
+    await input.chord('win', 'tab');
+    await until('Mission Control', () => store(`d.system.getState().overlay === 'mission'`), 4000);
+    const overlay = await surface('overlay');
+    const cards = await until('previews', () =>
+      overlay.evaluate(() => {
+        const all = [...document.querySelectorAll('.shell-mc-card')];
+        const shots = all.filter((c) => {
+          const img = c.querySelector('img');
+          return img && img.complete && img.naturalWidth > 0;
+        });
+        return shots.length >= 2 && { cards: all.length, withPreview: shots.length };
+      }), 8000);
+    await screenshot('05-mission-control');
+    await input.chord('esc');
+    await until('Mission Control to close', () => store(`d.system.getState().overlay === null`), 4000);
+    return cards;
+  }, { windowsOnly: true });
+
+  await check('tapping the Windows key opens Launchpad, not the Start menu', async () => {
+    await input.chord('win');
+    await until('Launchpad', () => store(`d.system.getState().overlay === 'launchpad'`), 4000);
+    await sleep(500);
+    const fg = await input.cmd('fg');
+    await screenshot('06-launchpad');
+    if (/StartMenuExperienceHost|Windows\.UI\.Core\.CoreWindow/i.test(fg.className)) throw new Error(`the Start menu opened: ${JSON.stringify(fg)}`);
+    await input.chord('esc');
+    await until('Launchpad to close', () => store(`d.system.getState().overlay === null`), 4000);
+    return { foreground: fg };
+  }, { windowsOnly: true });
+
+  await check('Win+D shows the desktop and brings windows back', async () => {
+    if (!np) skip('Notepad was not tracked');
+    await input.chord('win', 'd');
+    await until('Show Desktop', () => store(`d.system.getState().overlay === 'desktop'`), 4000);
+    await until('Notepad to minimize', async () => (await notepad())?.minimized, 5000);
+    await input.chord('win', 'd');
+    await until('Show Desktop to end', () => store(`d.system.getState().overlay === null`), 4000);
+    await until('Notepad to come back', async () => {
+      const w = await notepad();
+      return w && !w.minimized;
+    }, 5000);
+    return 'minimized and restored';
+  }, { windowsOnly: true });
+
+  await check('idle CPU and memory', async () => {
+    await store(`d.system.getState().setOverlay(null)`);
+    await sleep(15000);
+    const sample = () =>
+      app.evaluate(({ app: a }) => {
+        const m = a.getAppMetrics();
+        return { cpu: m.reduce((s, p) => s + p.cpu.percentCPUUsage, 0), memKB: m.reduce((s, p) => s + p.memory.workingSetSize, 0), processes: m.length };
+      });
+    await sample();
+    const helperBefore = IS_WIN ? await input.cmd('proc yourmac-helper') : null;
+    await sleep(10000);
+    const s = await sample();
+    const helperAfter = IS_WIN ? await input.cmd('proc yourmac-helper') : null;
+    const helperCpu = helperAfter ? ((helperAfter.cpuSeconds - helperBefore.cpuSeconds) / 10) * 100 : 0;
+    const r = {
+      electronCpuPercent: +s.cpu.toFixed(2),
+      helperCpuPercent: +helperCpu.toFixed(2),
+      electronMemoryMB: Math.round(s.memKB / 1024),
+      helperMemoryMB: helperAfter ? Math.round(helperAfter.workingSet / 1048576) : null,
+      electronProcesses: s.processes,
+      note: 'dev server build, software rendering on the CI machine',
+    };
+    if (r.electronCpuPercent + r.helperCpuPercent > 5) throw new Error(`busy while idle: ${JSON.stringify(r)}`);
+    return r;
+  });
+
+  // ---- getting out: the emergency exit and a crash both restore Windows
+  await check('Ctrl+Alt+Shift+Backspace quits YourMac and restores Windows', async () => {
+    const proc = app.process();
+    const exited = new Promise((r) => proc.once('exit', r));
+    await input.chord('ctrl', 'alt', 'shift', 'back');
+    await Promise.race([exited, sleep(10000).then(() => Promise.reject(new Error('YourMac did not quit within 10 s')))]);
+    const s = await until('the taskbar and work area to be restored', async () => {
+      const st = await input.cmd('shell');
+      return st.taskbarVisible === baseline.taskbarVisible && st.autoHide === baseline.autoHide && sameRect(st.workArea, baseline.workArea) ? st : null;
+    }, 8000);
+    app = null;
+    return { baseline, after: s };
+  }, { windowsOnly: true });
+
+  await check('killing YourMac from outside (taskkill /F /T) restores Windows by itself', async () => {
+    if (app) skip('YourMac is still running after the emergency exit check');
+    await launch();
+    await until('the taskbar to hide', async () => {
+      const st = await input.cmd('shell');
+      return !st.taskbarVisible && st.autoHide;
+    }, 15000);
+    const pid = app.process().pid;
+    const t0 = Date.now();
+    execFileSync('taskkill', ['/F', '/T', '/PID', String(pid)], { stdio: 'ignore' });
+    const s = await until('the watchdog to restore Windows', async () => {
+      const st = await input.cmd('shell');
+      return st.taskbarVisible === baseline.taskbarVisible && st.autoHide === baseline.autoHide && sameRect(st.workArea, baseline.workArea) ? st : null;
+    }, 10000, 100);
+    app = null;
+    return { restoredAfterMs: Date.now() - t0, after: s };
+  }, { windowsOnly: true });
+}
+
+main()
+  .catch((err) => {
+    counts.failed++;
+    emit({ test: 'test run', ok: false, detail: String((err && err.stack) || err).slice(0, 1500) });
+  })
+  .finally(async () => {
+    if (IS_WIN) {
+      try {
+        execFileSync('taskkill', ['/F', '/IM', 'notepad.exe'], { stdio: 'ignore' });
+      } catch {
+        /* not running */
+      }
+    }
+    if (app) await app.close().catch(() => undefined);
+    input.close();
+    emit({ summary: true, ...counts, seconds: (Date.now() - started) / 1000 });
+    process.exit(counts.failed ? 1 : 0);
+  });

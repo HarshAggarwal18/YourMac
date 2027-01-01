@@ -89,6 +89,62 @@ jobs:
             native/helper/target/release/yourmac-helper.exe
             native/helper/selftest.jsonl
 
+  shell-e2e:
+    # YourMac as the desktop on a real Windows desktop: real clicks and key
+    # presses, Notepad as a real Windows program, taskbar restore after a crash.
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            native/helper/target
+          key: helper-${{ runner.os }}-${{ hashFiles('native/helper/Cargo.lock') }}
+      - run: npm ci
+      - name: Build the native helper
+        run: npm run helper
+      - name: Start the dev server
+        shell: pwsh
+        run: |
+          Start-Process -FilePath npx.cmd -ArgumentList 'vite', '--port', '5173', '--strictPort' -WindowStyle Hidden -RedirectStandardOutput vite.log -RedirectStandardError vite.err
+          for ($i = 0; $i -lt 90; $i++) {
+            try { Invoke-WebRequest http://localhost:5173 -UseBasicParsing -TimeoutSec 2 | Out-Null; exit 0 } catch { Start-Sleep -Seconds 1 }
+          }
+          Get-Content vite.log, vite.err
+          exit 1
+      - name: Shell mode end to end
+        id: e2e
+        continue-on-error: true
+        timeout-minutes: 12
+        shell: cmd
+        run: |
+          node tests\windows\shell-e2e.cjs > shell-e2e.jsonl
+          set code=%ERRORLEVEL%
+          findstr /v /c:"jpeg" shell-e2e.jsonl
+          exit /b %code%
+      - name: Report
+        if: always()
+        run: node scripts/annotate-selftest.mjs shell-e2e.jsonl "Shell mode e2e"
+      - name: Screenshots
+        if: always()
+        run: node scripts/annotate-selftest.mjs shell-e2e.jsonl "Shell mode e2e" --screenshots
+      - name: Restore Windows state whatever happened
+        if: always()
+        run: build\native\yourmac-helper.exe --restore
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shell-e2e
+          path: |
+            shell-e2e/
+            shell-e2e.jsonl
+
   windows:
     needs: test
     runs-on: windows-latest
