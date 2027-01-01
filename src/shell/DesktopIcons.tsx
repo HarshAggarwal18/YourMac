@@ -4,6 +4,7 @@ import { fs, IMAGE_EXT, onFsChange, paths, type FsEntry } from '../system/fs';
 import { useSettings } from '../system/settings';
 import { isEditable, matches } from '../system/shortcuts';
 import { sys, useSystem } from '../system/store';
+import { docOf, eventPoint, useSurfaceWindow } from '../system/surface';
 import type { MenuItem } from '../system/types';
 import { canAccept, dropInto } from './dnd';
 import { folderSymbol, newFolderIn, openEntry } from './open';
@@ -51,6 +52,7 @@ export function DesktopIcons() {
   const focusedNull = useSystem((s) => s.focusedId === null);
   const overlay = useSystem((s) => s.overlay);
   const rootRef = useRef<HTMLDivElement>(null);
+  const win = useSurfaceWindow();
 
   const reload = useCallback(() => {
     void fs
@@ -118,8 +120,8 @@ export function DesktopIcons() {
         });
       }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    win.addEventListener('keydown', onKey);
+    return () => win.removeEventListener('keydown', onKey);
   });
 
   const desktopMenu = (): MenuItem[] => {
@@ -250,7 +252,7 @@ export function DesktopIcons() {
       if (!moved && Math.hypot(dx, dy) < 4) return;
       moved = true;
       nodes.forEach((n) => n && (n.style.transform = `translate(${dx}px, ${dy}px)`));
-      const over = document.elementsFromPoint(ev.clientX, ev.clientY).find((n) => (n as HTMLElement).dataset?.dropDir && !sel.has((n as HTMLElement).dataset.path!));
+      const over = docOf(el).elementsFromPoint(ev.clientX, ev.clientY).find((n) => (n as HTMLElement).dataset?.dropDir && !sel.has((n as HTMLElement).dataset.path!));
       rootRef.current?.querySelectorAll('.drop-target').forEach((n) => n.classList.remove('drop-target'));
       over?.classList.add('drop-target');
     };
@@ -262,7 +264,7 @@ export function DesktopIcons() {
       if (!moved) return;
       const dx = ev.clientX - sx;
       const dy = ev.clientY - sy;
-      const targets = document.elementsFromPoint(ev.clientX, ev.clientY) as HTMLElement[];
+      const targets = docOf(el).elementsFromPoint(ev.clientX, ev.clientY) as HTMLElement[];
       const folder = targets.find((n) => n.dataset?.dropDir && !sel.has(n.dataset.path!));
       const dockTrash = targets.find((n) => n.dataset?.key === 'trash');
       const finderDir = targets.find((n) => n.dataset?.finderDir)?.dataset.finderDir;
@@ -341,7 +343,8 @@ export function DesktopIcons() {
         e.preventDefault();
         if (e.target === rootRef.current) {
           sys().focus(null);
-          sys().openContextMenu(e.clientX, e.clientY, desktopMenu());
+          const p = eventPoint(e.nativeEvent);
+          sys().openContextMenu(p.x, p.y, desktopMenu());
         }
       }}
     >
@@ -374,7 +377,8 @@ export function DesktopIcons() {
               ev.preventDefault();
               ev.stopPropagation();
               if (!selected.has(e.path)) setSelected(new Set([e.path]));
-              sys().openContextMenu(ev.clientX, ev.clientY, iconMenu(e));
+              const p = eventPoint(ev.nativeEvent);
+              sys().openContextMenu(p.x, p.y, iconMenu(e));
             }}
           >
             <div className="desktop-icon-img">

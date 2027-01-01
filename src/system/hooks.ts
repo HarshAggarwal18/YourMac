@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useSurfaceWindow } from './surface';
 
 interface BatteryManagerLike extends EventTarget {
   level: number;
@@ -43,16 +44,17 @@ export function useBattery(): BatteryState | null {
 
 export function useOnline(): boolean {
   const [online, setOnline] = useState(navigator.onLine);
+  const win = useSurfaceWindow();
   useEffect(() => {
     const on = () => setOnline(true);
     const off = () => setOnline(false);
-    window.addEventListener('online', on);
-    window.addEventListener('offline', off);
+    win.addEventListener('online', on);
+    win.addEventListener('offline', off);
     return () => {
-      window.removeEventListener('online', on);
-      window.removeEventListener('offline', off);
+      win.removeEventListener('online', on);
+      win.removeEventListener('offline', off);
     };
-  }, []);
+  }, [win]);
   return online;
 }
 

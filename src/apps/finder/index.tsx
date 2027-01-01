@@ -27,6 +27,7 @@ import { confirmEmptyTrash, editCommand, useAppMenus } from '../../system/menus'
 import { fs, IMAGE_EXT, kindOf, formatSize, onFsChange, paths, type FsEntry, type Volume } from '../../system/fs';
 import { native } from '../../system/native';
 import { sys } from '../../system/store';
+import { copyText, eventPoint, toScreen, winOf } from '../../system/surface';
 import type { AppProps, MenuDef, MenuItem } from '../../system/types';
 import { useWindow } from '../../system/window-context';
 import { PromptSheet } from '../shared/Sheet';
@@ -46,6 +47,15 @@ function sortEntries(list: FsEntry[], key: SortKey, dir: 1 | -1): FsEntry[] {
     kind: (a, b) => coll.compare(kindOf(a), kindOf(b)) || coll.compare(a.name, b.name),
   };
   return [...list].sort((a, b) => by[key](a, b) * dir || coll.compare(a.name, b.name));
+}
+
+/** Puts text on the clipboard, if this page has the clipboard API. */
+function copyToClipboard(text: string) {
+  try {
+    void copyText(text).catch(() => undefined);
+  } catch {
+    // No clipboard API (e.g. an insecure context).
+  }
 }
 
 function displayName(p: string): string {
@@ -196,7 +206,7 @@ export default function Finder({ windowId, props }: AppProps) {
   };
   const copySelected = () => {
     finderClipboard.paths = selectedEntries.map((e) => e.path);
-    void navigator.clipboard?.writeText(selectedEntries.map((e) => e.name).join('\n')).catch(() => undefined);
+    copyToClipboard(selectedEntries.map((e) => e.name).join('\n'));
   };
   const paste = async (move: boolean) => {
     if (!finderClipboard.paths.length || debounced || path === fs.dirs.applications) return;
@@ -358,7 +368,7 @@ export default function Finder({ windowId, props }: AppProps) {
       items.push({ label: 'Duplicate', action: () => void duplicate() });
     }
     items.push({ label: n > 1 ? `Quick Look ${n} Items` : `Quick Look “${e.name}”`, action: () => sys().setQuickLook({ paths: list.map((x) => x.path), index: 0 }) });
-    items.push(sep, { label: n > 1 ? `Copy ${n} Items` : `Copy “${e.name}”`, action: () => ((finderClipboard.paths = list.map((x) => x.path)), void navigator.clipboard?.writeText(list.map((x) => x.name).join('\n')).catch(() => undefined)) });
+    items.push(sep, { label: n > 1 ? `Copy ${n} Items` : `Copy “${e.name}”`, action: () => ((finderClipboard.paths = list.map((x) => x.path)), copyToClipboard(list.map((x) => x.name).join('\n'))) });
     if (debounced) items.push({ label: 'Show in Enclosing Folder', action: () => revealInFinder(e.path) });
     if (e.kind === 'file' && IMAGE_EXT.includes(paths.extname(e.name))) items.push(sep, { label: 'Set Desktop Picture', action: () => void setDesktopPicture(e.path) });
     if (e.kind === 'dir') items.push(sep, { label: 'New Terminal at Folder', action: () => sys().openWindow('terminal', { cwd: e.path }) });
@@ -563,7 +573,8 @@ export default function Finder({ windowId, props }: AppProps) {
             title="Action"
             onClick={(e) => {
               const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-              sys().openContextMenu(r.left, r.bottom + 4, one ? itemMenu(one) : backgroundMenu());
+              const p = toScreen(winOf(e.currentTarget), r.left, r.bottom + 4);
+              sys().openContextMenu(p.x, p.y, one ? itemMenu(one) : backgroundMenu());
             }}
           >
             <CircleEllipsis size={18} />
@@ -606,7 +617,8 @@ export default function Finder({ windowId, props }: AppProps) {
           onContextMenu={(e) => {
             if ((e.target as HTMLElement).closest('[data-path]')) return;
             e.preventDefault();
-            sys().openContextMenu(e.clientX, e.clientY, backgroundMenu());
+            const p = eventPoint(e.nativeEvent);
+            sys().openContextMenu(p.x, p.y, backgroundMenu());
           }}
           {...(canWrite ? dropHandlers(path) : {})}
         >

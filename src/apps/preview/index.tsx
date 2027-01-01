@@ -5,6 +5,7 @@ import { revealInFinder, setDesktopPicture } from '../../shell/open';
 import { fs, IMAGE_EXT, VIDEO_EXT, paths } from '../../system/fs';
 import { useAppMenus } from '../../system/menus';
 import { sys } from '../../system/store';
+import { toScreen, winOf } from '../../system/surface';
 import type { AppProps, MenuDef } from '../../system/types';
 import { useWindow } from '../../system/window-context';
 import './preview.css';
@@ -162,7 +163,8 @@ export default function Preview({ windowId, props }: AppProps) {
           title="Share"
           onClick={(e) => {
             const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-            sys().openContextMenu(r.left, r.bottom + 4, [
+            const p = toScreen(winOf(e.currentTarget), r.left, r.bottom + 4);
+            sys().openContextMenu(p.x, p.y, [
               { label: 'Show in Finder', action: () => path && revealInFinder(path) },
               { label: 'Set Desktop Picture', disabled: !image, action: () => path && void setDesktopPicture(path) },
               { label: 'Open in Browser', disabled: !src, action: () => src && sys().launch('browser', { url: src }) },

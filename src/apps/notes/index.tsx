@@ -2,6 +2,7 @@ import { CheckSquare, Folder as FolderIcon, FolderPlus, List, PanelLeft, Pin, Se
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { editCommand, useAppMenus } from '../../system/menus';
 import { sys } from '../../system/store';
+import { docOf, eventPoint, toScreen, winOf } from '../../system/surface';
 import type { AppProps, MenuDef, MenuItem } from '../../system/types';
 import { PromptSheet } from '../shared/Sheet';
 import { noteText, sanitize, useNotes, type Note } from './store';
@@ -79,14 +80,14 @@ export default function Notes({ windowId }: AppProps) {
     setQuery('');
     const nid = store.addNote(target, '<h1><br></h1>');
     setSelectedId(nid);
-    requestAnimationFrame(() => {
+    winOf(editor.current).requestAnimationFrame(() => {
       const el = editor.current;
       if (!el) return;
       el.focus();
-      const r = document.createRange();
+      const r = docOf(el).createRange();
       r.selectNodeContents(el.firstChild ?? el);
       r.collapse(true);
-      const sel = window.getSelection();
+      const sel = winOf(el).getSelection();
       sel?.removeAllRanges();
       sel?.addRange(r);
     });
@@ -107,23 +108,24 @@ export default function Notes({ windowId }: AppProps) {
   const format = (cmd: string, value?: string) => {
     if (inTrash) return;
     editor.current?.focus();
-    document.execCommand(cmd, false, value);
+    docOf(editor.current).execCommand(cmd, false, value);
     save();
   };
   const block = (tag: 'h1' | 'h2' | 'h3' | 'div') => format('formatBlock', tag);
   const toggleChecklist = () => {
     if (inTrash) return;
     editor.current?.focus();
-    const sel = window.getSelection();
+    const w = winOf(editor.current);
+    const sel = w.getSelection();
     const node = sel?.anchorNode;
     const li = node ? (node.nodeType === 1 ? (node as Element) : node.parentElement)?.closest('li') : null;
     const list = li?.parentElement;
     if (list?.tagName === 'UL' && list.classList.contains('checklist')) {
       list.classList.remove('checklist');
-      document.execCommand('insertUnorderedList');
+      w.document.execCommand('insertUnorderedList');
     } else {
-      if (!list || list.tagName !== 'UL') document.execCommand('insertUnorderedList');
-      const anchor = window.getSelection()?.anchorNode;
+      if (!list || list.tagName !== 'UL') w.document.execCommand('insertUnorderedList');
+      const anchor = w.getSelection()?.anchorNode;
       const ul = anchor ? (anchor.nodeType === 1 ? (anchor as Element) : anchor.parentElement)?.closest('ul') : null;
       ul?.classList.add('checklist');
     }
@@ -224,7 +226,8 @@ export default function Notes({ windowId }: AppProps) {
               onClick={() => setFolder(f.id)}
               onContextMenu={(e) => {
                 e.preventDefault();
-                sys().openContextMenu(e.clientX, e.clientY, folderMenu(f.id));
+                const p = eventPoint(e.nativeEvent);
+                sys().openContextMenu(p.x, p.y, folderMenu(f.id));
               }}
             >
               <FolderIcon size={16} />
@@ -270,7 +273,8 @@ export default function Notes({ windowId }: AppProps) {
                   onContextMenu={(e) => {
                     e.preventDefault();
                     setSelectedId(n.id);
-                    sys().openContextMenu(e.clientX, e.clientY, [
+                    const p = eventPoint(e.nativeEvent);
+                    sys().openContextMenu(p.x, p.y, [
                       ...(n.deleted ? [{ label: 'Recover', action: () => store.restoreNote(n.id) }] : [{ label: n.pinned ? 'Unpin Note' : 'Pin Note', action: () => store.updateNote(n.id, { pinned: !n.pinned }) }]),
                       {
                         label: 'Move to',
@@ -310,7 +314,8 @@ export default function Notes({ windowId }: AppProps) {
             disabled={inTrash || !selected}
             onClick={(e) => {
               const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-              sys().openContextMenu(r.left, r.bottom + 4, [
+              const p = toScreen(winOf(e.currentTarget), r.left, r.bottom + 4);
+              sys().openContextMenu(p.x, p.y, [
                 { label: 'Title', action: () => block('h1') },
                 { label: 'Heading', action: () => block('h2') },
                 { label: 'Subheading', action: () => block('h3') },
@@ -356,7 +361,7 @@ export default function Notes({ windowId }: AppProps) {
           onPaste={(e) => {
             // Paste as plain text so foreign markup never lands in a note.
             e.preventDefault();
-            document.execCommand('insertText', false, e.clipboardData.getData('text/plain'));
+            docOf(e.currentTarget).execCommand('insertText', false, e.clipboardData.getData('text/plain'));
           }}
           onClick={(e) => {
             const li = (e.target as HTMLElement).closest('ul.checklist > li') as HTMLElement | null;
@@ -368,15 +373,16 @@ export default function Notes({ windowId }: AppProps) {
           onKeyDown={(e) => {
             // Return on an empty checklist item ends the list, like Notes.
             if (e.key === 'Enter' && !e.shiftKey) {
-              const sel = window.getSelection();
+              const w = winOf(e.currentTarget);
+              const sel = w.getSelection();
               const node = sel?.anchorNode;
               const li = node ? (node.nodeType === 1 ? (node as Element) : node.parentElement)?.closest('ul.checklist > li') : null;
               if (li && !li.textContent?.trim()) {
                 e.preventDefault();
-                document.execCommand('insertUnorderedList');
+                w.document.execCommand('insertUnorderedList');
               } else if (li) {
-                requestAnimationFrame(() => {
-                  const cur = window.getSelection()?.anchorNode;
+                w.requestAnimationFrame(() => {
+                  const cur = w.getSelection()?.anchorNode;
                   const nli = cur ? (cur.nodeType === 1 ? (cur as Element) : cur.parentElement)?.closest('li') : null;
                   nli?.classList.remove('done');
                 });

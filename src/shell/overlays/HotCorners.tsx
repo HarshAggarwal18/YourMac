@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { power } from '../../system/power';
 import { useSettings, type HotCornerAction } from '../../system/settings';
 import { sys } from '../../system/store';
+import { useSurfaceWindow, viewportOf } from '../../system/surface';
 
 function run(action: HotCornerAction) {
   const s = sys();
@@ -26,6 +27,7 @@ function run(action: HotCornerAction) {
 /** Trigger an action when the pointer rests in a screen corner. */
 export function HotCorners() {
   const corners = useSettings((s) => s.hotCorners);
+  const win = useSurfaceWindow();
   useEffect(() => {
     if (Object.values(corners).every((c) => c === 'none')) return;
     let armed: string | null = null;
@@ -33,8 +35,7 @@ export function HotCorners() {
     let timer: ReturnType<typeof setTimeout> | null = null;
     const onMove = (e: PointerEvent) => {
       if (e.buttons) return;
-      const w = window.innerWidth;
-      const h = window.innerHeight;
+      const { w, h } = viewportOf(win);
       const e2 = 2;
       const corner =
         e.clientX <= e2 && e.clientY <= e2
@@ -63,11 +64,11 @@ export function HotCorners() {
         }, 180);
       }
     };
-    window.addEventListener('pointermove', onMove);
+    win.addEventListener('pointermove', onMove);
     return () => {
-      window.removeEventListener('pointermove', onMove);
+      win.removeEventListener('pointermove', onMove);
       if (timer) clearTimeout(timer);
     };
-  }, [corners]);
+  }, [corners, win]);
   return null;
 }

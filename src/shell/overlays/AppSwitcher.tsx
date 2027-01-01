@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { appFor } from '../../apps/registry';
 import { AppIcon } from '../../icons/AppIcon';
 import { runningApps, sys, useSystem } from '../../system/store';
+import { useSurfaceWindow } from '../../system/surface';
 
 /**
  * ⌘Tab: hold Control (⌘ on a Mac), press Tab to step through running apps,
@@ -17,6 +18,7 @@ export function AppSwitcher() {
   appsRef.current = apps;
   const indexRef = useRef(index);
   indexRef.current = index;
+  const win = useSurfaceWindow();
 
   useEffect(() => {
     const mod = (e: KeyboardEvent) => e.ctrlKey || e.metaKey;
@@ -62,13 +64,13 @@ export function AppSwitcher() {
         if (id) s.activate(id);
       }
     };
-    window.addEventListener('keydown', onDown, true);
-    window.addEventListener('keyup', onUp, true);
+    win.addEventListener('keydown', onDown, true);
+    win.addEventListener('keyup', onUp, true);
     return () => {
-      window.removeEventListener('keydown', onDown, true);
-      window.removeEventListener('keyup', onUp, true);
+      win.removeEventListener('keydown', onDown, true);
+      win.removeEventListener('keyup', onUp, true);
     };
-  }, []);
+  }, [win]);
 
   if (!open) return null;
   const size = apps.length > 10 ? 64 : 96;

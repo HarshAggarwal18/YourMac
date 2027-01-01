@@ -4,6 +4,7 @@ import { AppIcon, NativeAppIcon } from '../../icons/AppIcon';
 import { native } from '../../system/native';
 import { score } from '../../system/search';
 import { sys, useSystem } from '../../system/store';
+import { useSurfaceWindow } from '../../system/surface';
 import { usePresence } from '../usePresence';
 import { useScreen } from '../useScreen';
 
@@ -24,6 +25,7 @@ export function Launchpad() {
 function LaunchpadView({ closing }: { closing: boolean }) {
   const externalApps = useSystem((s) => s.externalApps);
   const scr = useScreen();
+  const win = useSurfaceWindow();
   const [q, setQ] = useState('');
   const [page, setPage] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -71,8 +73,8 @@ function LaunchpadView({ closing }: { closing: boolean }) {
         tiles[0].open();
       }
     };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
+    win.addEventListener('keydown', onKey, true);
+    return () => win.removeEventListener('keydown', onKey, true);
   });
 
   const onWheel = (e: React.WheelEvent) => {

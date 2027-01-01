@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useAppMenus } from '../../system/menus';
 import { native } from '../../system/native';
 import { sys } from '../../system/store';
+import { winOf } from '../../system/surface';
 import type { AppProps, MenuDef } from '../../system/types';
 import { useWindow } from '../../system/window-context';
 import './browser.css';
@@ -155,14 +156,14 @@ export default function Browser({ windowId, props }: AppProps) {
       const f = el as HTMLIFrameElement;
       const src = f.src;
       f.src = 'about:blank';
-      requestAnimationFrame(() => (f.src = src));
+      winOf(f).requestAnimationFrame(() => (f.src = src));
     }
   };
   const addTab = (url = START) => {
     const t = newTab(url);
     setTabs((ts) => [...ts, t]);
     setActive(t.id);
-    if (!url) requestAnimationFrame(() => addressRef.current?.focus());
+    if (!url) winOf(addressRef.current).requestAnimationFrame(() => addressRef.current?.focus());
   };
   const closeTab = (id: string) => {
     if (tabs.length === 1) return win.close();
@@ -251,7 +252,7 @@ export default function Browser({ windowId, props }: AppProps) {
             onFocus={(e) => {
               setEditing(true);
               setAddress(tab.url);
-              requestAnimationFrame(() => e.target.select());
+              winOf(e.target).requestAnimationFrame(() => e.target.select());
             }}
             onBlur={() => setEditing(false)}
             onChange={(e) => setAddress(e.target.value)}

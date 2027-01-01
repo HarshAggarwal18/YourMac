@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { appFor, appForExtension } from '../../apps/registry';
 import { AUDIO_EXT, formatSize, fs, IMAGE_EXT, kindOf, paths, TEXT_EXT, VIDEO_EXT, type FsEntry } from '../../system/fs';
 import { sys, useSystem } from '../../system/store';
+import { useSurfaceWindow } from '../../system/surface';
 import { entryIcon } from '../DesktopIcons';
 import { openEntry } from '../open';
 
@@ -11,6 +12,7 @@ export function QuickLook() {
   const [entry, setEntry] = useState<FsEntry | null>(null);
   const [content, setContent] = useState<{ kind: 'text' | 'image' | 'audio' | 'video' | 'dir' | 'none'; value?: string; count?: number }>({ kind: 'none' });
   const path = ql ? ql.paths[ql.index] : null;
+  const win = useSurfaceWindow();
 
   useEffect(() => {
     if (!path) return;
@@ -53,9 +55,9 @@ export function QuickLook() {
         sys().setQuickLook({ ...ql, index: (ql.index - 1 + ql.paths.length) % ql.paths.length });
       }
     };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [ql]);
+    win.addEventListener('keydown', onKey, true);
+    return () => win.removeEventListener('keydown', onKey, true);
+  }, [ql, win]);
 
   if (!ql || !entry) return null;
   const opener = entry.app ? appFor(entry.app) : entry.kind === 'dir' ? appFor('finder') : appForExtension(paths.extname(entry.name));

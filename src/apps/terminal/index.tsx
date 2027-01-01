@@ -4,6 +4,7 @@ import { useAppMenus } from '../../system/menus';
 import { native } from '../../system/native';
 import { useSettings } from '../../system/settings';
 import { sys } from '../../system/store';
+import { winOf } from '../../system/surface';
 import type { AppProps, MenuDef } from '../../system/types';
 import { useWindow } from '../../system/window-context';
 import { complete, runLine, type ShellCtx } from './shell';
@@ -135,7 +136,7 @@ export default function Terminal({ windowId, props }: AppProps) {
       setSize({ cols: Math.max(20, Math.floor((el.clientWidth - 12) / cw)), rows: Math.max(5, Math.floor((el.clientHeight - 8) / ch)) });
     };
     update();
-    const ro = new ResizeObserver(update);
+    const ro = new ((winOf(el) as Window & typeof globalThis).ResizeObserver)(update);
     ro.observe(el);
     return () => ro.disconnect();
   }, [fontSize]);
@@ -209,7 +210,7 @@ export default function Terminal({ windowId, props }: AppProps) {
     if (e.key === 'Enter') {
       e.preventDefault();
       if (!busy) void submit(input);
-    } else if (ctrl && e.key.toLowerCase() === 'c' && !window.getSelection()?.toString()) {
+    } else if (ctrl && e.key.toLowerCase() === 'c' && !winOf(e.currentTarget).getSelection()?.toString()) {
       e.preventDefault();
       if (busy && runningId.current && native) void native.shell.kill(runningId.current);
       write(prompt + input + '^C');
@@ -290,8 +291,8 @@ export default function Terminal({ windowId, props }: AppProps) {
       ref={rootRef}
       className={`terminal theme-${theme}`}
       style={{ fontSize }}
-      onMouseUp={() => {
-        if (!window.getSelection()?.toString()) inputRef.current?.focus({ preventScroll: true });
+      onMouseUp={(e) => {
+        if (!winOf(e.currentTarget).getSelection()?.toString()) inputRef.current?.focus({ preventScroll: true });
       }}
       data-testid="terminal"
     >

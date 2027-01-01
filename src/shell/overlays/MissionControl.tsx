@@ -4,6 +4,7 @@ import { AppIcon } from '../../icons/AppIcon';
 import { spreadLayout } from '../../system/geometry';
 import { useSettings } from '../../system/settings';
 import { activeAppId, sys, useSystem } from '../../system/store';
+import { useSurfaceWindow } from '../../system/surface';
 import type { Space, WindowState } from '../../system/types';
 import { wallpaperById } from '../../system/wallpapers';
 import { useShell } from '../shellState';
@@ -70,6 +71,7 @@ function MissionChrome({ closing, expose }: { closing: boolean; expose: boolean 
   const dragging = useShell((s) => s.missionDrag);
   const wallpaper = useSettings((s) => s.wallpaper);
   const scr = useScreen();
+  const win = useSurfaceWindow();
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -78,9 +80,9 @@ function MissionChrome({ closing, expose }: { closing: boolean; expose: boolean 
         sys().setOverlay(null);
       }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
+    win.addEventListener('keydown', onKey);
+    return () => win.removeEventListener('keydown', onKey);
+  }, [win]);
 
   const hovered = hover && mission?.[hover] ? { w: windows[hover], r: mission[hover] } : null;
   let desktopN = 0;

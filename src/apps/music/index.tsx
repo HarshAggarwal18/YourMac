@@ -6,6 +6,7 @@ import { fs, onFsChange, paths } from '../../system/fs';
 import { useAppMenus } from '../../system/menus';
 import { useSettings } from '../../system/settings';
 import { sys } from '../../system/store';
+import { eventPoint } from '../../system/surface';
 import type { AppProps, MenuDef } from '../../system/types';
 import { useWindow } from '../../system/window-context';
 import { trackFromPath, usePlayer, type Track } from './player';
@@ -451,7 +452,8 @@ export default function Music({ windowId, props }: AppProps) {
                           onContextMenu={(e) => {
                             e.preventDefault();
                             setSelected(t.path);
-                            sys().openContextMenu(e.clientX, e.clientY, [
+                            const p = eventPoint(e.nativeEvent);
+                            sys().openContextMenu(p.x, p.y, [
                               { label: 'Play', action: () => play(songs, i) },
                               {
                                 label: 'Play Next',

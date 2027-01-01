@@ -4,6 +4,7 @@ import { setDragPaths } from '../../shell/dnd';
 import { EntryThumb, RenameField, entryIcon } from '../../shell/DesktopIcons';
 import { fs, IMAGE_EXT, TEXT_EXT, VIDEO_EXT, formatSize, kindOf, paths, type FsEntry } from '../../system/fs';
 import { sys } from '../../system/store';
+import { eventPoint, winOf } from '../../system/surface';
 import type { MenuItem } from '../../system/types';
 import type { SortKey } from './prefs';
 import { useDir } from './useDir';
@@ -125,7 +126,8 @@ function itemProps(v: ViewProps, e: FsEntry, click: (e: FsEntry, ev: React.Mouse
     onContextMenu: (ev: React.MouseEvent) => {
       ev.preventDefault();
       ev.stopPropagation();
-      sys().openContextMenu(ev.clientX, ev.clientY, v.itemMenu(e));
+      const p = eventPoint(ev.nativeEvent);
+      sys().openContextMenu(p.x, p.y, v.itemMenu(e));
     },
     onDragStart: (ev: React.DragEvent) => {
       const list = v.selected.has(e.path) ? [...v.selected] : [e.path];
@@ -160,7 +162,7 @@ function useArrowKeys(v: ViewProps, root: React.RefObject<HTMLDivElement | null>
     anchor.current = list[next].path;
     if (ev.shiftKey) v.setSelected(new Set([...v.selected, list[next].path]));
     else v.setSelected(new Set([list[next].path]));
-    requestAnimationFrame(() => scrollSelectedIntoView(root.current));
+    winOf(ev.currentTarget).requestAnimationFrame(() => scrollSelectedIntoView(root.current));
   };
 }
 

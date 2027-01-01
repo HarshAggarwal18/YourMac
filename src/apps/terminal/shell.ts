@@ -2,6 +2,7 @@ import { evaluate, formatNumber } from '../../system/calc';
 import { fs, formatSize, paths, type FsEntry } from '../../system/fs';
 import { native } from '../../system/native';
 import { sys } from '../../system/store';
+import { copyText, readText } from '../../system/surface';
 import { APPS } from '../registry';
 
 export interface ShellCtx {
@@ -486,10 +487,10 @@ export const COMMANDS: Record<string, Cmd> = {
     return {};
   },
   pbcopy: async (_a, { stdin }) => {
-    await navigator.clipboard?.writeText(stdin).catch(() => undefined);
+    await copyText(stdin).catch(() => undefined);
     return {};
   },
-  pbpaste: async () => ({ out: (await navigator.clipboard?.readText().catch(() => '')) ?? '' }),
+  pbpaste: async () => ({ out: await readText().catch(() => '') }),
   calc: (args, { stdin }) => {
     const expr = (args.join(' ') || stdin).trim();
     if (!expr) return { err: 'usage: calc expression\n', code: 1 };

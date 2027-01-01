@@ -5,6 +5,7 @@ import { AppIcon } from '../../icons/AppIcon';
 import { useAppMenus } from '../../system/menus';
 import { native, type Metrics } from '../../system/native';
 import { runningApps, sys, useSystem } from '../../system/store';
+import { useSurfaceWindow } from '../../system/surface';
 import type { AppProps, MenuDef } from '../../system/types';
 import { useWindow } from '../../system/window-context';
 import './activity.css';
@@ -51,6 +52,7 @@ interface BrowserStats {
 
 function useBrowserStats(enabled: boolean): BrowserStats {
   const [stats, setStats] = useState<BrowserStats>({ busy: 0, fps: 0, cores: navigator.hardwareConcurrency || 0 });
+  const win = useSurfaceWindow();
   useEffect(() => {
     if (!enabled) return;
     let longMs = 0;
@@ -67,9 +69,9 @@ function useBrowserStats(enabled: boolean): BrowserStats {
     }
     const frame = () => {
       frames++;
-      raf = requestAnimationFrame(frame);
+      raf = win.requestAnimationFrame(frame);
     };
-    raf = requestAnimationFrame(frame);
+    raf = win.requestAnimationFrame(frame);
     const sample = async () => {
       const mem = (performance as Performance & { memory?: { usedJSHeapSize: number; totalJSHeapSize: number; jsHeapSizeLimit: number } }).memory;
       const est = await navigator.storage?.estimate?.().catch(() => undefined);
@@ -91,10 +93,10 @@ function useBrowserStats(enabled: boolean): BrowserStats {
     const t = window.setInterval(() => void sample(), 1000);
     return () => {
       window.clearInterval(t);
-      cancelAnimationFrame(raf);
+      win.cancelAnimationFrame(raf);
       obs?.disconnect();
     };
-  }, [enabled]);
+  }, [enabled, win]);
   return stats;
 }
 

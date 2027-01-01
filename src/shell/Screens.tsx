@@ -4,6 +4,7 @@ import { enterImmersive } from '../system/fullscreen';
 import { power } from '../system/power';
 import { useSettings } from '../system/settings';
 import { sys, useSystem } from '../system/store';
+import { useSurfaceWindow } from '../system/surface';
 import { Wallpaper } from './Wallpaper';
 import { useNow } from './useScreen';
 import './screens.css';
@@ -11,21 +12,22 @@ import './screens.css';
 export function BootScreen() {
   const animate = useSettings((s) => s.bootAnimation);
   const [progress, setProgress] = useState(0);
+  const win = useSurfaceWindow();
   useEffect(() => {
     const total = animate ? 2400 : 200;
-    const start = performance.now();
+    const start = win.performance.now();
     let raf = 0;
     const tick = (now: number) => {
       const t = Math.min(1, (now - start) / total);
       // Progress moves in uneven steps, like a real start-up.
       const eased = t < 0.3 ? t * 1.4 : t < 0.7 ? 0.42 + (t - 0.3) * 0.6 : 0.66 + (t - 0.7) * 1.13;
       setProgress(Math.min(1, eased));
-      if (t < 1) raf = requestAnimationFrame(tick);
+      if (t < 1) raf = win.requestAnimationFrame(tick);
       else setTimeout(() => sys().setPhase('locked'), animate ? 350 : 0);
     };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [animate]);
+    raf = win.requestAnimationFrame(tick);
+    return () => win.cancelAnimationFrame(raf);
+  }, [animate, win]);
   return (
     <div className="boot" data-testid="boot">
       <Logo size={84} color="#fff" />
@@ -57,6 +59,7 @@ export function LockScreen({ firstLogin }: { firstLogin: boolean }) {
   const h24 = useSettings((s) => s.clock24h);
   const now = new Date(useNow(1000));
   const [leaving, setLeaving] = useState(false);
+  const win = useSurfaceWindow();
 
   const unlock = () => {
     if (leaving) return;
@@ -69,8 +72,8 @@ export function LockScreen({ firstLogin }: { firstLogin: boolean }) {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Enter' || e.key === ' ') unlock();
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    win.addEventListener('keydown', onKey);
+    return () => win.removeEventListener('keydown', onKey);
   });
 
   const time = now.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', hour12: !h24 }).replace(/\s?[AP]M$/i, '');
@@ -111,19 +114,20 @@ export function LockScreen({ firstLogin }: { firstLogin: boolean }) {
 }
 
 export function BlackScreen({ kind }: { kind: 'sleep' | 'off' | 'restart' }) {
+  const win = useSurfaceWindow();
   useEffect(() => {
     if (kind === 'restart') return;
     const wake = () => sys().setPhase(kind === 'off' ? 'boot' : 'locked');
     const t = setTimeout(() => {
-      window.addEventListener('keydown', wake, { once: true });
-      window.addEventListener('pointerdown', wake, { once: true });
+      win.addEventListener('keydown', wake, { once: true });
+      win.addEventListener('pointerdown', wake, { once: true });
     }, 600);
     return () => {
       clearTimeout(t);
-      window.removeEventListener('keydown', wake);
-      window.removeEventListener('pointerdown', wake);
+      win.removeEventListener('keydown', wake);
+      win.removeEventListener('pointerdown', wake);
     };
-  }, [kind]);
+  }, [kind, win]);
   return (
     <div className={`black black-${kind}`} data-testid={`screen-${kind}`}>
       {kind === 'off' && (

@@ -5,6 +5,7 @@ import { fs, onFsChange, paths, type FsEntry } from '../../system/fs';
 import { useAppMenus } from '../../system/menus';
 import { useSettings } from '../../system/settings';
 import { sys } from '../../system/store';
+import { docOf, eventPoint } from '../../system/surface';
 import type { AppProps, MenuDef } from '../../system/types';
 import { useWindow } from '../../system/window-context';
 import './camera.css';
@@ -119,7 +120,7 @@ export default function Camera({ windowId }: AppProps) {
   const capture = async () => {
     const v = video.current;
     if (!v || status !== 'live') return;
-    const c = document.createElement('canvas');
+    const c = docOf(v).createElement('canvas');
     c.width = v.videoWidth;
     c.height = v.videoHeight;
     const ctx = c.getContext('2d')!;
@@ -297,7 +298,8 @@ export default function Camera({ windowId }: AppProps) {
             onClick={() => openEntry(e)}
             onContextMenu={(ev) => {
               ev.preventDefault();
-              sys().openContextMenu(ev.clientX, ev.clientY, [
+              const p = eventPoint(ev.nativeEvent);
+              sys().openContextMenu(p.x, p.y, [
                 { label: 'Open', action: () => openEntry(e) },
                 { label: 'Move to Trash', action: () => void fs.trash(e.path) },
               ]);

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { evaluate, formatNumber } from '../../system/calc';
 import { useAppMenus } from '../../system/menus';
+import { copyText, readText, useSurfaceWindow } from '../../system/surface';
 import type { AppProps, MenuDef } from '../../system/types';
 import { useWindow } from '../../system/window-context';
 import './calculator.css';
@@ -36,6 +37,7 @@ function toEntry(n: number): string {
 
 export default function Calculator({ windowId }: AppProps) {
   const win = useWindow();
+  const surfaceWin = useSurfaceWindow();
   const [st, setSt] = useState<State>(INITIAL);
   const [pressed, setPressed] = useState<string | null>(null);
 
@@ -108,9 +110,9 @@ export default function Calculator({ windowId }: AppProps) {
       else handled = false;
       if (handled) e.preventDefault();
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [win.focused]);
+    surfaceWin.addEventListener('keydown', onKey);
+    return () => surfaceWin.removeEventListener('keydown', onKey);
+  }, [win.focused, surfaceWin]);
 
   useAppMenus(
     windowId,
@@ -118,13 +120,13 @@ export default function Calculator({ windowId }: AppProps) {
       {
         title: 'Edit',
         items: [
-          { label: 'Copy', shortcut: '⌘C', action: () => void navigator.clipboard?.writeText(st.entry).catch(() => undefined) },
+                  { label: 'Copy', shortcut: '⌘C', action: () => void copyText(st.entry).catch(() => undefined) },
           {
             label: 'Paste',
             shortcut: '⌘V',
             action: () =>
-              void navigator.clipboard
-                ?.readText()
+              void Promise.resolve()
+                .then(() => readText())
                 .then((t) => {
                   const n = parseFloat(t.replace(/,/g, ''));
                   if (Number.isFinite(n)) setSt((s) => ({ ...s, entry: toEntry(n), justEvaluated: false }));

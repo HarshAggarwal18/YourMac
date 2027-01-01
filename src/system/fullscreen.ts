@@ -1,5 +1,6 @@
 import { native } from './native';
 import { useSettings } from './settings';
+import { focusedWindow } from './surface';
 
 type KeyboardLock = { lock?: (keys?: string[]) => Promise<void>; unlock?: () => void };
 
@@ -11,15 +12,17 @@ type KeyboardLock = { lock?: (keys?: string[]) => Promise<void>; unlock?: () => 
  */
 export async function enterImmersive(): Promise<void> {
   if (native || !useSettings.getState().browserFullScreen) return;
+  const win = focusedWindow() ?? window;
   try {
-    if (!document.fullscreenElement) await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
-    await (navigator as Navigator & { keyboard?: KeyboardLock }).keyboard?.lock?.();
+    if (!win.document.fullscreenElement) await win.document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+    await (win.navigator as Navigator & { keyboard?: KeyboardLock }).keyboard?.lock?.();
   } catch {
     /* Not allowed here (iframe, older browser): carry on windowed. */
   }
 }
 
 export function leaveImmersive(): void {
-  (navigator as Navigator & { keyboard?: KeyboardLock }).keyboard?.unlock?.();
-  if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+  const win = focusedWindow() ?? window;
+  (win.navigator as Navigator & { keyboard?: KeyboardLock }).keyboard?.unlock?.();
+  if (win.document.fullscreenElement) void win.document.exitFullscreen().catch(() => undefined);
 }

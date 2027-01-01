@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNow } from '../../shell/useScreen';
 import { useAppMenus } from '../../system/menus';
 import { useSettings } from '../../system/settings';
+import { useSurfaceWindow } from '../../system/surface';
 import type { AppProps, MenuDef } from '../../system/types';
 import { useWindow } from '../../system/window-context';
 import { PromptSheet, Sheet } from '../shared/Sheet';
@@ -325,16 +326,17 @@ const fmtWatch = (ms: number) => {
 function Stopwatch() {
   // Kept in module state so the stopwatch keeps running if the tab changes.
   const [, render] = useState(0);
+  const win = useSurfaceWindow();
   const sw = stopwatch;
   useEffect(() => {
     let raf = 0;
     const loop = () => {
       render((n) => n + 1);
-      raf = requestAnimationFrame(loop);
+      raf = win.requestAnimationFrame(loop);
     };
-    if (sw.startedAt !== null) raf = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(raf);
-  }, [sw.startedAt]);
+    if (sw.startedAt !== null) raf = win.requestAnimationFrame(loop);
+    return () => win.cancelAnimationFrame(raf);
+  }, [sw.startedAt, win]);
   const elapsed = sw.base + (sw.startedAt !== null ? performance.now() - sw.startedAt : 0);
   const running = sw.startedAt !== null;
   const lapStart = sw.laps.reduce((a, b) => a + b, 0);

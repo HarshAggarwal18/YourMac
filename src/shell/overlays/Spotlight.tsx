@@ -9,6 +9,7 @@ import { power } from '../../system/power';
 import { score } from '../../system/search';
 import { useSettings } from '../../system/settings';
 import { sys, useSystem } from '../../system/store';
+import { copyText } from '../../system/surface';
 import { entryIcon, EntryThumb } from '../DesktopIcons';
 import { openEntry, revealInFinder } from '../open';
 import { usePresence } from '../usePresence';
@@ -115,7 +116,7 @@ function SpotlightPanel({ closing }: { closing: boolean }) {
           title: `${query} = ${text}`,
           icon: <AppIcon id="calculator" size={22} />,
           score: 2000,
-          run: done(() => void navigator.clipboard?.writeText(String(v)).catch(() => undefined)),
+          run: done(() => void copyText(String(v), inputRef.current).catch(() => undefined)),
           preview: (
             <div className="sp-preview-calc">
               <div className="muted">{query}</div>
@@ -136,7 +137,7 @@ function SpotlightPanel({ closing }: { closing: boolean }) {
         subtitle: `${formatNumber(conv.value)} ${conv.from}`,
         icon: <AppIcon id="calculator" size={22} />,
         score: 1900,
-        run: done(() => void navigator.clipboard?.writeText(String(conv.result)).catch(() => undefined)),
+        run: done(() => void copyText(String(conv.result), inputRef.current).catch(() => undefined)),
         preview: (
           <div className="sp-preview-calc">
             <div className="muted">

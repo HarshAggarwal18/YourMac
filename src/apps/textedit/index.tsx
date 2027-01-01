@@ -3,6 +3,7 @@ import { revealInFinder } from '../../shell/open';
 import { fs, paths } from '../../system/fs';
 import { editCommand, useAppMenus } from '../../system/menus';
 import { setCloseGuard, sys } from '../../system/store';
+import { docOf } from '../../system/surface';
 import type { AppProps, MenuDef } from '../../system/types';
 import { useWindow } from '../../system/window-context';
 import { PromptSheet, Sheet } from '../shared/Sheet';
@@ -214,7 +215,7 @@ export default function TextEditor({ windowId, props }: AppProps) {
           onKeyDown={(e) => {
             if (e.key === 'Tab') {
               e.preventDefault();
-              document.execCommand('insertText', false, '\t');
+              docOf(e.currentTarget).execCommand('insertText', false, '\t');
             }
           }}
           aria-label="Document"

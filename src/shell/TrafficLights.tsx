@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Tile } from '../system/geometry';
 import { sys } from '../system/store';
+import { useSurfaceWindow } from '../system/surface';
 
 interface Props {
   windowId: string;
@@ -65,17 +66,18 @@ export function TrafficLights({ windowId, focused, resizable, fullscreen, style 
   const [popover, setPopover] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const s = sys();
+  const win = useSurfaceWindow();
 
   useEffect(() => {
     if (!hover) return;
     const k = (e: KeyboardEvent) => setAlt(e.altKey);
-    window.addEventListener('keydown', k);
-    window.addEventListener('keyup', k);
+    win.addEventListener('keydown', k);
+    win.addEventListener('keyup', k);
     return () => {
-      window.removeEventListener('keydown', k);
-      window.removeEventListener('keyup', k);
+      win.removeEventListener('keydown', k);
+      win.removeEventListener('keyup', k);
     };
-  }, [hover]);
+  }, [hover, win]);
 
   useEffect(() => () => {
     if (timer.current) clearTimeout(timer.current);

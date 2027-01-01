@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useSurfaceWindow } from '../../system/surface';
 
 /** A sheet that drops down inside a window, like a Mac save or prompt sheet. */
 export function Sheet({ children, onCancel }: { children: ReactNode; onCancel: () => void }) {
+  const win = useSurfaceWindow();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -10,9 +12,9 @@ export function Sheet({ children, onCancel }: { children: ReactNode; onCancel: (
         onCancel();
       }
     };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [onCancel]);
+    win.addEventListener('keydown', onKey, true);
+    return () => win.removeEventListener('keydown', onKey, true);
+  }, [onCancel, win]);
   return (
     <div className="sheet-backdrop" data-no-drag onPointerDown={(e) => e.stopPropagation()}>
       <div className="sheet" role="dialog">

@@ -6,6 +6,7 @@ import { useOnline } from '../../system/hooks';
 import { native } from '../../system/native';
 import { useSettings } from '../../system/settings';
 import { sys, useSystem } from '../../system/store';
+import { forEachSurface } from '../../system/surface';
 import { usePresence } from '../usePresence';
 
 export function ControlCenter() {
@@ -42,8 +43,12 @@ function Panel({ closing }: { closing: boolean }) {
     const close = (e: PointerEvent) => {
       if (!(e.target as HTMLElement).closest('.control-center, [data-testid="control-center-button"]')) sys().setOverlay(null);
     };
-    window.addEventListener('pointerdown', close, true);
-    return () => window.removeEventListener('pointerdown', close, true);
+    // A click anywhere outside closes it, so listen on every surface (shell
+    // mode: the menu bar, Dock and app windows are separate DOM windows).
+    return forEachSurface((s) => {
+      s.win.addEventListener('pointerdown', close, true);
+      return () => s.win.removeEventListener('pointerdown', close, true);
+    });
   }, []);
 
   const setBrightness = (v: number) => {

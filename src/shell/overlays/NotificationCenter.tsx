@@ -7,6 +7,7 @@ import { formatSize } from '../../system/fs/types';
 import { useBattery } from '../../system/hooks';
 import { native } from '../../system/native';
 import { sys, useSystem } from '../../system/store';
+import { forEachSurface } from '../../system/surface';
 import { relTime } from '../Hosts';
 import { usePresence } from '../usePresence';
 import { useNow } from '../useScreen';
@@ -24,8 +25,12 @@ function Panel({ closing }: { closing: boolean }) {
     const close = (e: PointerEvent) => {
       if (!(e.target as HTMLElement).closest('.notif-center, [data-testid="clock"]')) sys().setOverlay(null);
     };
-    window.addEventListener('pointerdown', close, true);
-    return () => window.removeEventListener('pointerdown', close, true);
+    // A click anywhere outside closes it, so listen on every surface (shell
+    // mode: the menu bar, Dock and app windows are separate DOM windows).
+    return forEachSurface((s) => {
+      s.win.addEventListener('pointerdown', close, true);
+      return () => s.win.removeEventListener('pointerdown', close, true);
+    });
   }, []);
   const groups = useMemo(() => {
     const m = new Map<string, typeof notices>();

@@ -2,6 +2,7 @@ import { Calendar, CalendarClock, Check, CheckCircle2, Flag, Inbox, List, ListPl
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useAppMenus } from '../../system/menus';
 import { sys } from '../../system/store';
+import { eventPoint, useSurfaceDocument } from '../../system/surface';
 import type { AppProps, MenuDef, MenuItem } from '../../system/types';
 import { useWindow } from '../../system/window-context';
 import { PromptSheet } from '../shared/Sheet';
@@ -61,6 +62,7 @@ function matches(sel: Selection, r: Reminder): boolean {
 
 export default function Reminders({ windowId }: AppProps) {
   const win = useWindow();
+  const doc = useSurfaceDocument();
   const { lists, items, add, update, remove, addList, removeList, renameList } = useReminders();
   const [sel, setSel] = useState<Selection>({ list: lists[0]?.id ?? 'reminders' });
   const [query, setQuery] = useState('');
@@ -209,7 +211,7 @@ export default function Reminders({ windowId }: AppProps) {
       {
         title: 'Edit',
         items: [
-          { label: 'Find', shortcut: '⌘F', action: () => document.querySelector<HTMLInputElement>(`[data-window="${windowId}"] .rm-search input`)?.focus() },
+          { label: 'Find', shortcut: '⌘F', action: () => doc.querySelector<HTMLInputElement>(`[data-window="${windowId}"] .rm-search input`)?.focus() },
           { label: current?.flagged ? 'Unflag' : 'Flag', shortcut: '⇧⌘F', disabled: !current, action: () => current && update(current.id, { flagged: !current.flagged }) },
           { label: 'Mark as Completed', shortcut: '⇧⌘C', disabled: !current, action: () => current && toggleDone(current) },
         ],
@@ -316,7 +318,8 @@ export default function Reminders({ windowId }: AppProps) {
             onDoubleClick={() => setPrompt({ mode: 'rename', id: l.id })}
             onContextMenu={(e) => {
               e.preventDefault();
-              sys().openContextMenu(e.clientX, e.clientY, listMenu(l));
+              const p = eventPoint(e.nativeEvent);
+              sys().openContextMenu(p.x, p.y, listMenu(l));
             }}
             onDragOver={(e) => {
               if (e.dataTransfer.types.includes('application/x-yourmac-reminder')) {
@@ -439,6 +442,7 @@ function ReminderRow(p: {
   onToggle: () => void;
   onPatch: (patch: Partial<Reminder>) => void;
   onNext: () => void;
+  /** Screen coordinates of the context-menu click. */
   onMenu: (x: number, y: number) => void;
 }) {
   const { r } = p;
@@ -457,7 +461,8 @@ function ReminderRow(p: {
       onDoubleClick={p.onEdit}
       onContextMenu={(e) => {
         e.preventDefault();
-        p.onMenu(e.clientX, e.clientY);
+        const pt = eventPoint(e.nativeEvent);
+        p.onMenu(pt.x, pt.y);
       }}
       draggable={!p.editing}
       onDragStart={(e) => {

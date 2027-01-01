@@ -1,3 +1,4 @@
+import { toScreen as pointToScreen, winOf } from '../system/surface';
 import type { Rect } from '../system/types';
 
 /** Elements in the Dock that windows minimize into, keyed by `win:<id>` or `app:<id>`. */
@@ -12,7 +13,9 @@ export function dockTargetRect(key: string): Rect | null {
   const el = targets.get(key);
   if (!el || !el.isConnected) return null;
   const r = el.getBoundingClientRect();
-  return { x: r.left, y: r.top, w: r.width, h: r.height };
+  // Screen coordinates: the tile is in the Dock's surface, the animated window may be in another.
+  const p = pointToScreen(winOf(el), r.left, r.top);
+  return { x: p.x, y: p.y, w: r.width, h: r.height };
 }
 
 const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
@@ -50,7 +53,9 @@ export function genie(el: HTMLElement, from: Rect, to: Rect, side: Side, reverse
     const W = rectLocal(from);
     const T = rectLocal(to);
     const neck = T.m0 + (T.m1 - T.m0) * 0.35;
-    const start = performance.now();
+    // rAF timestamps are relative to the time origin of the window that runs the frame.
+    const win = winOf(el);
+    const start = win.performance.now();
     el.style.willChange = 'clip-path, transform';
 
     const frame = (now: number) => {
@@ -83,13 +88,13 @@ export function genie(el: HTMLElement, from: Rect, to: Rect, side: Side, reverse
       el.style.clipPath = `polygon(${poly.join(',')})`;
       el.style.opacity = e > 0.96 ? String(1 - (e - 0.96) / 0.04) : '1';
       const done = reverse ? t <= 0 : t >= 1;
-      if (!done) requestAnimationFrame(frame);
+      if (!done) win.requestAnimationFrame(frame);
       else {
         el.style.willChange = '';
         resolve();
       }
     };
-    requestAnimationFrame(frame);
+    win.requestAnimationFrame(frame);
   });
 }
 

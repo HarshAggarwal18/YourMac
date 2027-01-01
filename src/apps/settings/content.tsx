@@ -12,6 +12,7 @@ import { power } from '../../system/power';
 import { ACCENTS, useSettings, type Accent, type HotCornerAction } from '../../system/settings';
 import { pcLabel } from '../../system/shortcuts';
 import { sys } from '../../system/store';
+import { useSurfaceWindow } from '../../system/surface';
 import { accentHex, THEMES, themeSwatch, type IconStyle, type ThemeDef } from '../../system/themes';
 import { WALLPAPERS, saveCustomWallpaper } from '../../system/wallpapers';
 import { APPS } from '../registry';
@@ -483,6 +484,7 @@ function DesktopPane() {
 
 function DisplaysPane() {
   const set = useSettings();
+  const win = useSurfaceWindow();
   const apply = (v: number) => {
     set.set({ brightness: v });
     if (native) void native.system.setBrightness(v);
@@ -490,8 +492,8 @@ function DisplaysPane() {
   return (
     <>
       <Group>
-        <Row label="Resolution" sub={`Device pixel ratio ${window.devicePixelRatio}`}>
-          {screen.width} × {screen.height}
+        <Row label="Resolution" sub={`Device pixel ratio ${win.devicePixelRatio}`}>
+          {win.screen.width} × {win.screen.height}
         </Row>
         <Row label="Brightness">
           <Slider value={set.brightness} min={0.3} max={1} step={0.01} onChange={apply} left={<SunDim size={14} />} right={<Sun size={14} />} label="Brightness" />

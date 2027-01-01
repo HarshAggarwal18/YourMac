@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { appFor } from '../apps/registry';
 import { native } from './native';
 import { currentWorkArea, sys, useSystem } from './store';
+import { allSurfaces, focusedWindow, readText } from './surface';
 import type { MenuDef, MenuItem } from './types';
 
 /**
@@ -18,19 +19,31 @@ export function useAppMenus(windowId: string, build: () => MenuDef[], deps: unkn
   useEffect(() => () => useSystem.getState().setMenus(windowId, null), [windowId]);
 }
 
+/**
+ * The document edit commands act on: the focused app window's surface (shell
+ * mode, where a click in the menu bar may have moved keyboard focus there), else
+ * the surface with keyboard focus. In classic mode, the page itself.
+ */
+function editDocument(): Document {
+  const id = useSystem.getState().focusedId;
+  const surface = id ? allSurfaces().find((x) => x.kind === 'window' && x.windowId === id) : undefined;
+  return (surface?.win ?? focusedWindow() ?? window).document;
+}
+
 export function editCommand(cmd: 'undo' | 'redo' | 'cut' | 'copy' | 'paste' | 'selectAll') {
+  const doc = editDocument();
   if (cmd === 'paste') {
     if (native) {
       void native.window.paste();
       return;
     }
-    navigator.clipboard
-      ?.readText()
-      .then((text) => document.execCommand('insertText', false, text))
+    if (!doc.defaultView?.navigator.clipboard) return;
+    readText(doc)
+      .then((text) => doc.execCommand('insertText', false, text))
       .catch(() => undefined);
     return;
   }
-  document.execCommand(cmd);
+  doc.execCommand(cmd);
 }
 
 const sep: MenuItem = { separator: true };

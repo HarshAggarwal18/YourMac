@@ -3,6 +3,7 @@
  * the keyboard in use. On a PC: ⌘ → Ctrl, ⌥ → Alt, ⌃ → Ctrl, and ⌃⌘ → Ctrl+Alt
  * so the two never collide.
  */
+import { isHTMLElement } from './surface';
 
 export interface Combo {
   cmd: boolean;
@@ -127,11 +128,12 @@ export function pcLabel(shortcut: string): string {
 }
 
 export function isEditable(el: EventTarget | null): boolean {
-  if (!(el instanceof HTMLElement)) return false;
+  if (!isHTMLElement(el)) return false;
   if (el.isContentEditable) return true;
-  if (el instanceof HTMLTextAreaElement) return !el.readOnly;
-  if (el instanceof HTMLInputElement) {
-    return !el.readOnly && !['checkbox', 'radio', 'range', 'button', 'submit', 'color'].includes(el.type);
+  if (el.tagName === 'TEXTAREA') return !(el as HTMLTextAreaElement).readOnly;
+  if (el.tagName === 'INPUT') {
+    const input = el as HTMLInputElement;
+    return !input.readOnly && !['checkbox', 'radio', 'range', 'button', 'submit', 'color'].includes(input.type);
   }
   return false;
 }

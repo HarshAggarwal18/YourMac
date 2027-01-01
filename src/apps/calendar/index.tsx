@@ -2,6 +2,7 @@ import { ChevronLeft, ChevronRight, PanelLeft, Plus, Trash2 } from 'lucide-react
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useAppMenus } from '../../system/menus';
 import { useNow } from '../../shell/useScreen';
+import { docOf } from '../../system/surface';
 import type { AppProps, MenuDef } from '../../system/types';
 import { useWindow } from '../../system/window-context';
 import { CALENDARS, eventsOn, useCalendar, ymd, type CalEvent } from './store';
@@ -423,7 +424,7 @@ function TimeGrid({
                           onOpen(ev, e);
                           return;
                         }
-                        const col = (document.elementsFromPoint(e.clientX, e.clientY) as HTMLElement[]).find((n) => n.dataset?.date);
+                        const col = (docOf(el).elementsFromPoint(e.clientX, e.clientY) as HTMLElement[]).find((n) => n.dataset?.date);
                         const delta = Math.round(((dy / HOUR_H) * 60) / 15) * 15;
                         onMove(ev.id, col?.dataset.date ?? key, hhmm(Math.max(0, Math.min(23 * 60 + 45, d0.start + delta))));
                       }}
