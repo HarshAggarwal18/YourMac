@@ -430,6 +430,10 @@ function createDesktop({ handle, appUrl, preload, helper, devTools, log }) {
         break;
       case 'focus':
         setClickThrough(w, false);
+        // Show it through Electron first. On Windows moveTop() makes a hidden
+        // window visible by itself (SWP_SHOWWINDOW) without telling Chromium,
+        // which then keeps the page hidden: no frames and no keyboard focus.
+        if (!w.isVisible()) w.show();
         w.moveTop();
         await focusNative(w);
         break;
