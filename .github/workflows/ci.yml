@@ -109,15 +109,8 @@ jobs:
       - run: npm ci
       - name: Build the native helper
         run: npm run helper
-      - name: Start the dev server
-        shell: pwsh
-        run: |
-          Start-Process -FilePath npx.cmd -ArgumentList 'vite', '--port', '5173', '--strictPort' -WindowStyle Hidden -RedirectStandardOutput vite.log -RedirectStandardError vite.err
-          for ($i = 0; $i -lt 90; $i++) {
-            try { Invoke-WebRequest http://localhost:5173 -UseBasicParsing -TimeoutSec 2 | Out-Null; exit 0 } catch { Start-Sleep -Seconds 1 }
-          }
-          Get-Content vite.log, vite.err
-          exit 1
+      # The test starts its own Vite dev server: processes started in one step
+      # do not outlive it on Windows runners.
       - name: Shell mode end to end
         id: e2e
         continue-on-error: true
@@ -131,9 +124,16 @@ jobs:
       - name: Report
         if: always()
         run: node scripts/annotate-selftest.mjs shell-e2e.jsonl "Shell mode e2e"
-      - name: Screenshots
+      # Three screenshots per step: a step may publish at most 10 notices.
+      - name: Screenshots 1-3
         if: always()
-        run: node scripts/annotate-selftest.mjs shell-e2e.jsonl "Shell mode e2e" --screenshots
+        run: node scripts/annotate-selftest.mjs shell-e2e.jsonl "Shell mode e2e" --screenshots=0-2
+      - name: Screenshots 4-6
+        if: always()
+        run: node scripts/annotate-selftest.mjs shell-e2e.jsonl "Shell mode e2e" --screenshots=3-5
+      - name: Screenshots 7-9
+        if: always()
+        run: node scripts/annotate-selftest.mjs shell-e2e.jsonl "Shell mode e2e" --screenshots=6-8
       - name: Restore Windows state whatever happened
         if: always()
         run: build\native\yourmac-helper.exe --restore

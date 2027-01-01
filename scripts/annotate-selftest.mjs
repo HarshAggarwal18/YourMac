@@ -1,14 +1,18 @@
 // Turns test JSON lines ({test, ok, detail}, {summary}, {info}, {screenshot, jpeg})
 // into GitHub annotations and a job summary, so the Windows evidence is visible
 // on the pull request. Used for the helper's --selftest and tests/windows/shell-e2e.cjs.
-// Usage: node scripts/annotate-selftest.mjs results.jsonl [title] [--screenshots]
-// With --screenshots it only publishes the screenshots (one notice each, as
-// base64 JPEG, plus images in the job summary) and always succeeds.
+// Usage: node scripts/annotate-selftest.mjs results.jsonl [title] [--screenshots=FROM-TO]
+// With --screenshots it only publishes screenshots FROM..TO (0-based), and
+// always succeeds. An annotation holds at most 4096 characters and a step at
+// most 10 notices, so each small JPEG goes out as base64 in numbered parts
+// (three screenshots per step), and a larger preview goes to the job summary.
 import { readFileSync, appendFileSync } from 'node:fs';
 
 const args = process.argv.slice(2);
-const shotsOnly = args.includes('--screenshots');
-const [file, title = 'Windows helper selftest'] = args.filter((a) => a !== '--screenshots');
+const shotArg = args.find((a) => a.startsWith('--screenshots'));
+const shotsOnly = !!shotArg;
+const [shotFrom, shotTo] = (shotArg?.split('=')[1] || '0-2').split('-').map(Number);
+const [file, title = 'Windows helper selftest'] = args.filter((a) => !a.startsWith('--screenshots'));
 const lines = readFileSync(file, 'utf8').split(/\r?\n/).filter(Boolean);
 const esc = (s) => String(s).replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
 // Property values (title=) also need : and , escaped.
@@ -32,12 +36,19 @@ for (const line of lines) {
 }
 
 if (shotsOnly) {
-  // At most 10 notices per step.
-  for (const s of shots.slice(0, 10)) console.log(`::notice title=Screenshot ${prop(s.screenshot)} (base64 JPEG)::${s.jpeg}`);
-  if (shots.length > 10) console.log(`${shots.length - 10} more screenshots are only in the job summary and the artifact`);
-  if (process.env.GITHUB_STEP_SUMMARY && shots.length) {
-    const imgs = shots.map((s) => `### ${s.screenshot}\n\n<img alt="${s.screenshot}" src="data:image/jpeg;base64,${s.jpeg}" width="640">\n`).join('\n');
-    appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## ${title}: screenshots\n\n${imgs}\n`);
+  const mine = shots.slice(shotFrom, shotTo + 1);
+  let notices = 0;
+  for (const s of mine) {
+    if (!s.jpeg) continue;
+    const parts = s.jpeg.match(/.{1,4000}/g) || [];
+    if (notices + parts.length > 10) break;
+    parts.forEach((part, i) => console.log(`::notice title=Screenshot ${prop(s.screenshot)} (base64 JPEG part ${i + 1} of ${parts.length})::${part}`));
+    notices += parts.length;
+  }
+  console.log(`screenshots ${shotFrom}-${shotTo}: ${mine.map((s) => s.screenshot).join(', ') || 'none'}`);
+  if (process.env.GITHUB_STEP_SUMMARY && mine.length) {
+    const imgs = mine.map((s) => `### ${s.screenshot}\n\n<img alt="${s.screenshot}" src="data:image/jpeg;base64,${s.preview || s.jpeg}" width="800">\n`).join('\n');
+    appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## ${title}: screenshots ${shotFrom + 1}–${shotFrom + mine.length}\n\n${imgs}\n`);
   }
   process.exit(0);
 }

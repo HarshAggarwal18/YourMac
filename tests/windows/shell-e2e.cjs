@@ -24,7 +24,7 @@ const readline = require('node:readline');
 
 const ROOT = path.join(__dirname, '..', '..');
 const OUT = process.env.E2E_OUT || path.join(ROOT, 'shell-e2e');
-const DEV_URL = process.env.YOURMAC_DEV_URL || 'http://localhost:5173';
+const DEV_URL = process.env.YOURMAC_DEV_URL || 'http://127.0.0.1:5173';
 const IS_WIN = process.platform === 'win32';
 const VK = { ctrl: 'A2', shift: 'A0', alt: 'A4', win: '5B', tab: '09', space: '20', esc: '1B', back: '08', d: '44' };
 
@@ -133,6 +133,25 @@ function logLine(line) {
   if (logTail.length > 40) logTail.shift();
 }
 
+/** Starts the Vite dev server unless one is already answering. It lives as long as this test. */
+let vite = null;
+const reachable = (url) =>
+  fetch(url).then(
+    (r) => r.ok,
+    () => false,
+  );
+async function ensureDevServer() {
+  if (await reachable(DEV_URL)) return 'already running';
+  const port = new URL(DEV_URL).port || '5173';
+  vite = spawn(process.execPath, [path.join(ROOT, 'node_modules', 'vite', 'bin', 'vite.js'), '--port', port, '--strictPort', '--host', '127.0.0.1'], {
+    cwd: ROOT,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  for (const stream of [vite.stdout, vite.stderr]) readline.createInterface({ input: stream }).on('line', (l) => logLine(`[vite] ${l}`));
+  await until('the dev server', () => reachable(DEV_URL), 90000, 500);
+  return 'started';
+}
+
 async function launch() {
   app = await _electron.launch({
     // Linux CI containers run as root, where Chromium needs --no-sandbox.
@@ -236,11 +255,28 @@ async function screenshot(name) {
     const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: size });
     const src = sources.find((s) => s.display_id === String(d.id)) || sources[0];
     if (!src) return null;
-    return { png: src.thumbnail.toPNG().toString('base64'), jpeg: src.thumbnail.resize({ width: 640 }).toJPEG(55).toString('base64') };
+    const img = src.thumbnail;
+    // Annotations carry at most 4096 characters: keep the small copy within three of them.
+    let small = null;
+    for (const width of [480, 400, 320, 256]) {
+      for (const quality of [50, 40, 30]) {
+        const jpeg = img.resize({ width }).toJPEG(quality);
+        if (jpeg.length <= 9000) {
+          small = jpeg;
+          break;
+        }
+      }
+      if (small) break;
+    }
+    return {
+      png: img.toPNG().toString('base64'),
+      jpeg: small ? small.toString('base64') : null,
+      preview: img.resize({ width: 800 }).toJPEG(60).toString('base64'),
+    };
   });
   if (!shot) return;
   fs.writeFileSync(path.join(OUT, `${name}.png`), Buffer.from(shot.png, 'base64'));
-  emit({ screenshot: name, jpeg: shot.jpeg });
+  emit({ screenshot: name, jpeg: shot.jpeg, preview: shot.preview });
 }
 
 /** The BrowserWindow of a YourMac window (frame name win:<id>), seen from the main process. */
@@ -260,7 +296,8 @@ const sameRect = (a, b, tol = 2) => a.every((v, i) => Math.abs(v - b[i]) <= tol)
 // ----------------------------------------------------------------- checks
 
 async function main() {
-  emit({ info: 'environment', platform: process.platform, node: process.version, devUrl: DEV_URL });
+  const devServer = await ensureDevServer();
+  emit({ info: 'environment', platform: process.platform, node: process.version, devUrl: DEV_URL, devServer });
   const baseline = IS_WIN ? await input.cmd('shell') : null;
   if (baseline) emit({ info: 'baseline', ...baseline });
 
@@ -556,6 +593,7 @@ main()
       }
     }
     if (app) await app.close().catch(() => undefined);
+    vite?.kill();
     input.close();
     emit({ summary: true, ...counts, seconds: (Date.now() - started) / 1000 });
     process.exit(counts.failed ? 1 : 0);
