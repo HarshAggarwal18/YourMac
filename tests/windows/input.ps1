@@ -12,6 +12,8 @@
 #   fg                     the foreground window
 #   shell                  taskbar visibility, auto-hide and the primary work area
 #   proc <name>            working set and CPU time of the processes with that name
+#   watch-start            start noting every foreground window class, every 15 ms
+#   watch-stop             stop, and list the classes seen in between
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'
 using System;
@@ -32,6 +34,10 @@ public static class YmInput {
   [DllImport("shell32.dll")] static extern UIntPtr SHAppBarMessage(uint msg, ref APPBARDATA d);
   [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] static extern void mouse_event(uint flags, int dx, int dy, uint data, UIntPtr extra);
+  [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr ctx);
+
+  // Per-monitor DPI aware (v2), like YourMac, so coordinates are physical pixels.
+  public static bool DpiAware() { return SetProcessDpiAwarenessContext(new IntPtr(-4)); }
 
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
   [StructLayout(LayoutKind.Sequential)] public struct APPBARDATA {
@@ -104,7 +110,9 @@ public static class YmInput {
     int n = 0;
     EnumWindows((h, l) => {
       var c = new StringBuilder(64); GetClassName(h, c, 64);
-      if (IsWindowVisible(h) && !IsIconic(h) && c.ToString() == "ConsoleWindowClass") { ShowWindow(h, 6); n++; }
+      string k = c.ToString();
+      // The classic console, and Windows Terminal (the default console on Windows 11 and Server 2025).
+      if (IsWindowVisible(h) && !IsIconic(h) && (k == "ConsoleWindowClass" || k == "CASCADIA_HOSTING_WINDOW_CLASS")) { ShowWindow(h, 6); n++; }
       return true;
     }, IntPtr.Zero);
     return "{\"minimized\":" + n + "}";
@@ -122,6 +130,37 @@ public static class YmInput {
     return "{\"hwnd\":" + h.ToInt64() + ",\"pid\":" + pid + ",\"title\":\"" + Esc(t.ToString()) + "\",\"className\":\"" + Esc(c.ToString()) + "\"}";
   }
 
+  // A single look at the foreground window can miss the Start menu flashing open
+  // and shut again, so this samples it in the background until stopped.
+  static System.Threading.Thread watcher;
+  static volatile bool watching;
+  static readonly System.Collections.Generic.List<string> seen = new System.Collections.Generic.List<string>();
+
+  public static string WatchStart() {
+    WatchStop();
+    lock (seen) seen.Clear();
+    watching = true;
+    watcher = new System.Threading.Thread(() => {
+      while (watching) {
+        var c = new StringBuilder(128); GetClassName(GetForegroundWindow(), c, 128);
+        string k = c.ToString();
+        lock (seen) if (!seen.Contains(k)) seen.Add(k);
+        System.Threading.Thread.Sleep(15);
+      }
+    });
+    watcher.IsBackground = true;
+    watcher.Start();
+    return "{\"ok\":true}";
+  }
+
+  public static string WatchStop() {
+    watching = false;
+    if (watcher != null) { watcher.Join(500); watcher = null; }
+    var sb = new StringBuilder("{\"classes\":[");
+    lock (seen) for (int i = 0; i < seen.Count; i++) sb.Append((i > 0 ? "," : "") + "\"" + Esc(seen[i]) + "\"");
+    return sb.Append("]}").ToString();
+  }
+
   public static string Shell() {
     IntPtr tray = FindWindow("Shell_TrayWnd", null);
     var d = new APPBARDATA(); d.cbSize = (uint)Marshal.SizeOf(typeof(APPBARDATA));
@@ -137,6 +176,7 @@ public static class YmInput {
 '@
 
 function Vk([string]$s) { [byte]([Convert]::ToInt32($s, 16)) }
+[void][YmInput]::DpiAware()
 
 while ($true) {
   $line = [Console]::In.ReadLine()
@@ -166,6 +206,8 @@ while ($true) {
       'windows' { $out = '{"windows":' + [YmInput]::Windows() + '}' }
       'minimize-consoles' { $out = [YmInput]::MinimizeConsoles() }
       'shell' { $out = [YmInput]::Shell() }
+      'watch-start' { $out = [YmInput]::WatchStart() }
+      'watch-stop' { $out = [YmInput]::WatchStop() }
       default { $out = '{"error":"unknown command"}' }
     }
   } catch {

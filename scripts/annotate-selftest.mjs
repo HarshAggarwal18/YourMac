@@ -5,7 +5,8 @@
 // With --screenshots it only publishes screenshots FROM..TO (0-based), and
 // always succeeds. An annotation holds at most 4096 characters and a step at
 // most 10 notices, so each small JPEG goes out as base64 in numbered parts
-// (three screenshots per step), and a larger preview goes to the job summary.
+// (three screenshots per step). GitHub strips images embedded in a job summary,
+// so the summary only names them: the full PNGs are in the workflow's artifact.
 import { readFileSync, appendFileSync } from 'node:fs';
 
 const args = process.argv.slice(2);
@@ -47,8 +48,11 @@ if (shotsOnly) {
   }
   console.log(`screenshots ${shotFrom}-${shotTo}: ${mine.map((s) => s.screenshot).join(', ') || 'none'}`);
   if (process.env.GITHUB_STEP_SUMMARY && mine.length) {
-    const imgs = mine.map((s) => `### ${s.screenshot}\n\n<img alt="${s.screenshot}" src="data:image/jpeg;base64,${s.preview || s.jpeg}" width="800">\n`).join('\n');
-    appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## ${title}: screenshots ${shotFrom + 1}–${shotFrom + mine.length}\n\n${imgs}\n`);
+    const names = mine.map((s) => `- \`${s.screenshot}.png\``).join('\n');
+    appendFileSync(
+      process.env.GITHUB_STEP_SUMMARY,
+      `## ${title}: screenshots ${shotFrom + 1}–${shotFrom + mine.length}\n\n${names}\n\nFull-size PNGs are in this run's artifact; small JPEGs are in the annotations.\n\n`,
+    );
   }
   process.exit(0);
 }

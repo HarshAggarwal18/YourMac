@@ -286,6 +286,29 @@ async function screenshot(name) {
   emit({ screenshot: name, jpeg: shot.jpeg, preview: shot.preview });
 }
 
+/**
+ * A 64x48 sample of what is really on the primary screen (RGBA). Comparing two
+ * tells whether an overlay YourMac reports as open was actually drawn.
+ */
+const screenCells = () =>
+  app.evaluate(async ({ desktopCapturer, screen }) => {
+    const d = screen.getPrimaryDisplay();
+    const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 64, height: 48 } });
+    const src = sources.find((x) => x.display_id === String(d.id)) || sources[0];
+    return src ? [...src.thumbnail.resize({ width: 64, height: 48 }).toBitmap()] : null;
+  });
+/** Share of the screen that visibly changed between two screenCells() samples. */
+function changedShare(a, b) {
+  if (!a || !b || a.length !== b.length) return null;
+  let n = 0;
+  for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 48) n++;
+  return n / (a.length / 4);
+}
+/** Throws if an overlay changed less than 1.5% of the screen (a Spotlight panel is about 5%). */
+function mustHaveDrawn(what, share) {
+  if (share !== null && share < 0.015) throw new Error(`${what} reported open, but only ${(share * 100).toFixed(1)}% of the screen changed: it was not drawn`);
+}
+
 /** The BrowserWindow of a YourMac window (frame name win:<id>), seen from the main process. */
 const nativeWin = (name) =>
   app.evaluate(({ BrowserWindow }, n) => {
@@ -461,15 +484,23 @@ async function main() {
   await check('Alt+Space opens Spotlight while Notepad is in front, Esc hands focus back', async () => {
     if (!np) skip('Notepad was not tracked');
     await bringNotepadForward();
+    const before = await screenCells();
     await input.chord('alt', 'space');
     await until('Spotlight', () => store(`d.system.getState().overlay === 'spotlight'`), 4000);
     await sleep(400);
+    const drawn = changedShare(before, await screenCells());
     await screenshot('03-spotlight-over-notepad');
     const over = await input.cmd('fg');
     await input.chord('esc');
-    await until('Spotlight to close', () => store(`d.system.getState().overlay === null`), 4000);
+    const closed = await until('Spotlight to close', () => store(`d.system.getState().overlay === null`), 4000).catch((e) => e);
+    if (closed instanceof Error) {
+      // Leave the screen clean for the next checks whatever happened.
+      await store(`d.system.getState().setOverlay(null)`).catch(() => undefined);
+      throw new Error(`${closed.message}; while open the foreground was ${JSON.stringify(over)}; screen changed ${drawn}`);
+    }
+    mustHaveDrawn('Spotlight', drawn);
     const back = await until('Notepad back in front', fgIsNotepad, 4000);
-    return { whileOpen: over, after: back };
+    return { whileOpen: over, after: back, screenChanged: drawn };
   }, { windowsOnly: true });
 
   await check('Alt+Tab switches between Notepad and a YourMac window', async () => {
@@ -499,6 +530,7 @@ async function main() {
 
   await check('Win+Tab opens Mission Control with live previews of both kinds of window', async () => {
     if (!np || !finderName) skip('needs Notepad and Finder');
+    const before = await screenCells();
     await input.chord('win', 'tab');
     await until('Mission Control', () => store(`d.system.getState().overlay === 'mission'`), 4000);
     const overlay = await surface('overlay');
@@ -511,22 +543,35 @@ async function main() {
         });
         return shots.length >= 2 && { cards: all.length, withPreview: shots.length };
       }), 8000);
+    const drawn = changedShare(before, await screenCells());
     await screenshot('05-mission-control');
     await input.chord('esc');
     await until('Mission Control to close', () => store(`d.system.getState().overlay === null`), 4000);
-    return cards;
+    mustHaveDrawn('Mission Control', drawn);
+    return { ...cards, screenChanged: drawn };
   }, { windowsOnly: true });
 
   await check('tapping the Windows key opens Launchpad, not the Start menu', async () => {
+    const before = await screenCells();
+    // Watch the foreground the whole time: the Start menu could flash open and shut.
+    await input.cmd('watch-start');
     await input.chord('win');
-    await until('Launchpad', () => store(`d.system.getState().overlay === 'launchpad'`), 4000);
-    await sleep(500);
+    let seen;
+    try {
+      await until('Launchpad', () => store(`d.system.getState().overlay === 'launchpad'`), 4000);
+      await sleep(500);
+    } finally {
+      seen = (await input.cmd('watch-stop')).classes || [];
+    }
+    const drawn = changedShare(before, await screenCells());
     const fg = await input.cmd('fg');
     await screenshot('06-launchpad');
-    if (/StartMenuExperienceHost|Windows\.UI\.Core\.CoreWindow/i.test(fg.className)) throw new Error(`the Start menu opened: ${JSON.stringify(fg)}`);
     await input.chord('esc');
     await until('Launchpad to close', () => store(`d.system.getState().overlay === null`), 4000);
-    return { foreground: fg };
+    const start = seen.filter((c) => /StartMenuExperienceHost|Windows\.UI\.Core\.CoreWindow|SearchHost/i.test(c));
+    if (start.length) throw new Error(`the Start menu showed (${start.join(', ')}); foreground classes seen: ${seen.join(', ')}`);
+    mustHaveDrawn('Launchpad', drawn);
+    return { foreground: fg, foregroundClassesSeen: seen, screenChanged: drawn };
   }, { windowsOnly: true });
 
   await check('Win+D shows the desktop and brings windows back', async () => {
