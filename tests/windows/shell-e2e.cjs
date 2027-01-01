@@ -62,7 +62,7 @@ async function check(name, fn, opts = {}) {
         const z = await input.cmd('windows').catch((e) => e.message);
         state = `\nforeground: ${JSON.stringify(fg)}\nwindows front to back: ${JSON.stringify(z.windows || z)}`;
       }
-      emit({ test: name, ok: false, detail: `${String((err && err.stack) || err).slice(0, 1800)}${state}`.slice(0, 4000) });
+      emit({ test: name, ok: false, detail: `${String((err && err.stack) || err).slice(0, 7000)}${state}`.slice(0, 11000) });
     }
     return false;
   }
@@ -102,9 +102,15 @@ class Input {
   cmd(line, timeout = 45000) {
     if (!this.proc) return Promise.reject(new Error('the input driver needs Windows'));
     return new Promise((resolve, reject) => {
-      const t = setTimeout(() => reject(new Error(`input driver timed out on "${line}"`)), timeout);
+      let late = false;
+      // A late answer still arrives in order: it must be dropped, not handed to the next command.
+      const t = setTimeout(() => {
+        late = true;
+        reject(new Error(`input driver timed out on "${line}"`));
+      }, timeout);
       this.queue.push((out) => {
         clearTimeout(t);
+        if (late) return;
         try {
           const o = JSON.parse(out);
           if (o.error) reject(new Error(`input driver: ${o.error}`));
@@ -334,41 +340,99 @@ async function surfaceStates() {
   });
 }
 
+/** Rejects if p takes longer than ms, so one stuck call cannot use up the job's time. */
+const withTimeout = (p, ms, what) =>
+  Promise.race([p, sleep(ms).then(() => Promise.reject(new Error(`${what} took over ${ms} ms`)))]);
+const settle = (p, ms, what) => withTimeout(p, ms, what).catch((e) => ({ error: e.message }));
+
+/** Counts requestAnimationFrame callbacks for ms: Chromium runs them once per frame it draws. */
+const countFrames = (page, ms = 500) =>
+  page
+    ? settle(
+        page.evaluate(
+          (wait) =>
+            new Promise((resolve) => {
+              let frames = 0;
+              const tick = () => {
+                frames++;
+                if (frames < 1000) requestAnimationFrame(tick);
+              };
+              requestAnimationFrame(tick);
+              setTimeout(() => resolve(frames), wait);
+            }),
+          ms,
+        ),
+        ms + 3000,
+        'counting frames',
+      )
+    : 'no page';
+
+const OVERLAY_WINDOW = `BrowserWindow.getAllWindows().find((x) => x.webContents.mainFrame.name.startsWith('surface:overlay:'))`;
+
 /**
- * What the overlay page itself is doing: visible to the page, focused, drawing
- * frames (requestAnimationFrame only runs while Chromium paints the window).
- * Also sends Chromium's own picture of the page, to tell "not drawn by
- * Chromium" from "drawn but not shown by Windows".
+ * Why an overlay did not react: what the page reports (visible, focused,
+ * drawing), which window Windows and Electron each give the keys to, the keys
+ * Chromium received, whether frames flow in the overlay compared with the Dock
+ * and while the main process forces redraws, Chromium's own picture of the
+ * page, and last (it changes state) whether Esc handed straight to Chromium
+ * closes it. Every step has a time limit.
  */
 async function overlayDiag(label) {
-  const overlay = await surface('overlay');
-  const page = await overlay
-    .evaluate(
-      () =>
-        new Promise((resolve) => {
-          let frames = 0;
-          const tick = () => {
-            frames++;
-            if (frames < 1000) requestAnimationFrame(tick);
-          };
-          requestAnimationFrame(tick);
-          setTimeout(
-            () =>
-              resolve({
-                visibility: document.visibilityState,
-                hasFocus: document.hasFocus(),
-                active: document.activeElement ? `${document.activeElement.tagName}.${document.activeElement.className}` : null,
-                framesIn500ms: frames,
-                elements: document.body ? document.body.querySelectorAll('*').length : 0,
-              }),
-            500,
-          );
-        }),
-    )
-    .catch((e) => ({ error: e.message }));
-  const shot = await app
-    .evaluate(async ({ BrowserWindow }) => {
-      const w = BrowserWindow.getAllWindows().find((x) => x.webContents.mainFrame.name.startsWith('surface:overlay:'));
+  const overlay = await surface('overlay').catch(() => null);
+  const dock = await surface('dock').catch(() => null);
+  const page = overlay
+    ? await settle(
+        overlay.evaluate(() => ({
+          visibility: document.visibilityState,
+          hasFocus: document.hasFocus(),
+          active: document.activeElement ? `${document.activeElement.tagName}.${document.activeElement.className}` : null,
+          elements: document.body ? document.body.querySelectorAll('*').length : 0,
+        })),
+        3000,
+        'reading the overlay page',
+      )
+    : 'no overlay page';
+  const [overlayFrames, dockFrames] = await Promise.all([countFrames(overlay), countFrames(dock)]);
+  const framesWhileRedrawing = overlay
+    ? await settle(
+        (async () => {
+          await overlay.evaluate(() => {
+            window.__ymFrames = 0;
+            const tick = () => {
+              window.__ymFrames++;
+              if (window.__ymFrames < 1000) requestAnimationFrame(tick);
+            };
+            requestAnimationFrame(tick);
+          });
+          await app.evaluate(async ({ BrowserWindow }, find) => {
+            const w = new Function('BrowserWindow', `return ${find}`)(BrowserWindow);
+            for (let i = 0; w && i < 30; i++) {
+              w.webContents.invalidate();
+              await new Promise((r) => setTimeout(r, 16));
+            }
+          }, OVERLAY_WINDOW);
+          return overlay.evaluate(() => window.__ymFrames);
+        })(),
+        5000,
+        'counting frames while redrawing',
+      )
+    : null;
+  const electronFocus = await settle(
+    app.evaluate(({ BrowserWindow }) => {
+      const name = (w) => w.webContents.mainFrame.name || 'host';
+      const f = BrowserWindow.getFocusedWindow();
+      return {
+        focusedWindow: f ? name(f) : null,
+        focusedContents: BrowserWindow.getAllWindows().filter((w) => w.webContents.isFocused()).map(name),
+      };
+    }),
+    3000,
+    'reading Electron focus',
+  );
+  const fg = IS_WIN ? await input.cmd('fg', 5000).catch((e) => ({ error: e.message })) : null;
+  const shot = await settle(
+    app.evaluate(async ({ BrowserWindow }, find) => {
+      const w = new Function('BrowserWindow', `return ${find}`)(BrowserWindow);
       if (!w) return null;
       const img = await w.webContents.capturePage();
       if (img.isEmpty()) return { empty: true };
@@ -379,10 +443,51 @@ async function overlayDiag(label) {
         }
       }
       return { tooBig: true };
-    })
-    .catch((e) => ({ error: e.message }));
+    }, OVERLAY_WINDOW),
+    5000,
+    'capturing the overlay page',
+  );
   if (shot && shot.jpeg) emit({ screenshot: `${label}-overlay-page`, jpeg: shot.jpeg });
-  return { page, keysSeen: keysSeen(), capture: shot ? (shot.jpeg ? 'sent as a screenshot' : shot) : 'no overlay window', surfaces: await surfaceStates() };
+  const surfaces = await settle(surfaceStates(), 8000, 'reading surface states');
+  // Read before the direct Esc below, which shows up in the same log.
+  const keys = keysSeen(16);
+  const sent = await settle(
+    app.evaluate(({ BrowserWindow }, find) => {
+      const w = new Function('BrowserWindow', `return ${find}`)(BrowserWindow);
+      if (!w) return 'no overlay window';
+      w.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+      w.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+      return 'sent';
+    }, OVERLAY_WINDOW),
+    3000,
+    'handing Esc to Chromium',
+  );
+  const directEscCloses =
+    sent === 'sent' ? await until('the overlay to close', () => store(`d.system.getState().overlay === null`), 1500).then(() => true, () => false) : sent;
+  return {
+    page,
+    frames: { overlay: overlayFrames, dock: dockFrames, overlayWhileRedrawing: framesWhileRedrawing, windowMs: 500 },
+    windowsFocus: fg,
+    electronFocus,
+    keysSeen: keys,
+    directEscCloses,
+    capture: shot ? (shot.jpeg ? 'sent as a screenshot' : shot) : 'no overlay window',
+    surfaces,
+  };
+}
+
+/**
+ * Presses a real Esc and waits for the overlay to close. If it stays open,
+ * throws with overlayDiag's findings and closes it, so later checks start clean.
+ */
+async function escCloses(what, label) {
+  const before = IS_WIN ? await input.cmd('fg', 5000).catch((e) => ({ error: e.message })) : null;
+  await input.chord('esc');
+  const closed = await until(`${what} to close`, () => store(`d.system.getState().overlay === null`), 4000).catch((e) => e);
+  if (!(closed instanceof Error)) return;
+  const diag = await overlayDiag(label);
+  await store(`d.system.getState().setOverlay(null)`).catch(() => undefined);
+  throw new Error(`${closed.message}; before Esc: ${JSON.stringify(before)}; ${JSON.stringify(diag)}`);
 }
 
 /** The BrowserWindow of a YourMac window (frame name win:<id>), seen from the main process. */
@@ -591,14 +696,8 @@ async function main() {
     const drawn = changedShare(before, await screenCells());
     await screenshot('03-spotlight-over-notepad');
     const over = await input.cmd('fg');
-    await input.chord('esc');
-    const closed = await until('Spotlight to close', () => store(`d.system.getState().overlay === null`), 4000).catch((e) => e);
-    if (closed instanceof Error || drawn < 0.015) {
-      const diag = await overlayDiag('03');
-      // Leave the screen clean for the next checks whatever happened.
-      await store(`d.system.getState().setOverlay(null)`).catch(() => undefined);
-      throw new Error(`${closed instanceof Error ? closed.message : 'closed with Esc'}; screen changed ${drawn}; while open the foreground was ${JSON.stringify(over)}; ${JSON.stringify(diag)}`);
-    }
+    await escCloses('Spotlight', '03');
+    mustHaveDrawn('Spotlight', drawn);
     const back = await until('Notepad back in front', fgIsNotepad, 4000);
     return { whileOpen: over, after: back, screenChanged: drawn };
   }, { windowsOnly: true });
@@ -645,8 +744,7 @@ async function main() {
       }), 8000);
     const drawn = changedShare(before, await screenCells());
     await screenshot('05-mission-control');
-    await input.chord('esc');
-    await until('Mission Control to close', () => store(`d.system.getState().overlay === null`), 4000);
+    await escCloses('Mission Control', '05');
     mustHaveDrawn('Mission Control', drawn);
     return { ...cards, screenChanged: drawn };
   }, { windowsOnly: true });
@@ -666,13 +764,7 @@ async function main() {
     const drawn = changedShare(before, await screenCells());
     const fg = await input.cmd('fg');
     await screenshot('06-launchpad');
-    await input.chord('esc');
-    const closed = await until('Launchpad to close', () => store(`d.system.getState().overlay === null`), 4000).catch((e) => e);
-    if (closed instanceof Error) {
-      const diag = await overlayDiag('06');
-      await store(`d.system.getState().setOverlay(null)`).catch(() => undefined);
-      throw new Error(`${closed.message}; screen changed ${drawn}; ${JSON.stringify(diag)}`);
-    }
+    await escCloses('Launchpad', '06');
     const start = seen.filter((c) => /StartMenuExperienceHost|Windows\.UI\.Core\.CoreWindow|SearchHost/i.test(c));
     if (start.length) throw new Error(`the Start menu showed (${start.join(', ')}); foreground classes seen: ${seen.join(', ')}`);
     mustHaveDrawn('Launchpad', drawn);

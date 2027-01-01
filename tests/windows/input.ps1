@@ -122,12 +122,33 @@ public static class YmInput {
     return s.Replace("\\", "\\\\").Replace("\"", "\\\"");
   }
 
+  [StructLayout(LayoutKind.Sequential)] public struct GUITHREADINFO {
+    public uint cbSize; public uint flags; public IntPtr hwndActive, hwndFocus, hwndCapture, hwndMenuOwner, hwndMoveSize, hwndCaret; public RECT rcCaret;
+  }
+  [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref GUITHREADINFO info);
+  [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint flags);
+
+  static string Describe(IntPtr h) {
+    if (h == IntPtr.Zero) return "null";
+    var t = new StringBuilder(256); GetWindowText(h, t, 256);
+    var c = new StringBuilder(256); GetClassName(h, c, 256);
+    var root = GetAncestor(h, 2);
+    var rt = new StringBuilder(256); GetWindowText(root, rt, 256);
+    return "{\"hwnd\":" + h.ToInt64() + ",\"class\":\"" + Esc(c.ToString()) + "\",\"title\":\"" + Esc(t.ToString()) + "\",\"topLevel\":\"" + Esc(rt.ToString()) + "\"}";
+  }
+
+  // The foreground window, and which window of its thread gets the keys
+  // (Windows sends key presses to the focus window, which can differ).
   public static string Foreground() {
     IntPtr h = GetForegroundWindow();
     var t = new StringBuilder(256); GetWindowText(h, t, 256);
     var c = new StringBuilder(256); GetClassName(h, c, 256);
-    uint pid; GetWindowThreadProcessId(h, out pid);
-    return "{\"hwnd\":" + h.ToInt64() + ",\"pid\":" + pid + ",\"title\":\"" + Esc(t.ToString()) + "\",\"className\":\"" + Esc(c.ToString()) + "\"}";
+    uint pid; uint thread = GetWindowThreadProcessId(h, out pid);
+    var gui = new GUITHREADINFO(); gui.cbSize = (uint)Marshal.SizeOf(typeof(GUITHREADINFO));
+    string keys = GetGUIThreadInfo(thread, ref gui)
+      ? ",\"focus\":" + Describe(gui.hwndFocus) + ",\"active\":" + Describe(gui.hwndActive) + ",\"capture\":" + Describe(gui.hwndCapture) + ",\"menuMode\":" + ((gui.flags & 4) != 0 ? "true" : "false")
+      : "";
+    return "{\"hwnd\":" + h.ToInt64() + ",\"pid\":" + pid + ",\"title\":\"" + Esc(t.ToString()) + "\",\"className\":\"" + Esc(c.ToString()) + "\"" + keys + "}";
   }
 
   // A single look at the foreground window can miss the Start menu flashing open

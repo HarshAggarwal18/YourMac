@@ -4,7 +4,7 @@
 // Usage: node scripts/annotate-selftest.mjs results.jsonl [title] [--screenshots=FROM-TO]
 // With --screenshots it only publishes screenshots FROM..TO (0-based), and
 // always succeeds. An annotation holds at most 4096 characters and a step at
-// most 10 notices, so each small JPEG goes out as base64 in numbered parts
+// most 10 notices and 10 errors, so each small JPEG goes out as base64 in numbered parts
 // (three screenshots per step). GitHub strips images embedded in a job summary,
 // so the summary only names them: the full PNGs are in the workflow's artifact.
 import { readFileSync, appendFileSync } from 'node:fs';
@@ -62,9 +62,15 @@ const body = results.map((r) => `${mark(r)}  ${r.test}`).join('\n');
 const head = summary ? `passed ${summary.passed}, failed ${summary.failed}, skipped ${summary.skipped} in ${summary.seconds.toFixed(1)} s` : 'no summary line (the selftest did not finish)';
 console.log(`::notice title=${prop(`${title}: ${head}`)}::${esc(body)}`);
 if (env) console.log(`::notice title=${prop(title)} environment::${esc(short(env, 1500))}`);
-let failures = 0;
+// A long failure goes out in up to three parts; a step shows at most 10 errors.
+let errors = 0;
 for (const r of results.filter((x) => x.ok === false)) {
-  if (failures++ < 9) console.log(`::error title=FAIL ${prop(r.test)}::${esc(short(r.detail, 4000))}`);
+  const text = typeof r.detail === 'string' ? r.detail : JSON.stringify(r.detail);
+  const parts = (text.match(/[\s\S]{1,3800}/g) || ['']).slice(0, 3);
+  parts.forEach((part, i) => {
+    const n = parts.length > 1 ? ` (part ${i + 1} of ${parts.length})` : '';
+    if (errors++ < 9) console.log(`::error title=FAIL ${prop(r.test)}${prop(n)}::${esc(part)}`);
+  });
 }
 // Details of passing checks, grouped to stay under the per-step annotation limit.
 const details = results.filter((r) => r.ok === true).map((r) => `${r.test}: ${short(r.detail, 300)}`);

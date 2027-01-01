@@ -219,12 +219,14 @@ function createDesktop({ handle, appUrl, preload, helper, devTools, log }) {
       surfaceBounds.delete(name);
       emit({ type: 'closed', name });
     });
+    if (process.env.YOURMAC_DEBUG_INPUT === '1') {
+      // Test builds: every key Chromium receives, and where Electron puts focus.
+      child.webContents.on('before-input-event', (_e, i) => log(`[input] ${name} ${i.type} ${i.key}`));
+      child.on('focus', () => log(`[input] ${name} window focus`));
+      child.on('blur', () => log(`[input] ${name} window blur`));
+    }
     if (!isApp) {
       if (ON_TOP.test(name)) child.setAlwaysOnTop(true, TOP_LEVEL);
-      if (process.env.YOURMAC_DEBUG_INPUT === '1') {
-        // Test builds: every key Chromium receives for a bar or overlay.
-        child.webContents.on('before-input-event', (_e, i) => log(`[input] ${name} ${i.type} ${i.key}`));
-      }
       keepInPlace(name, child);
       // Chromium can place a new window inside the work area (below our own
       // menu bar's reserved strip) without a move event: put it where it belongs.
@@ -588,6 +590,9 @@ function createDesktop({ handle, appUrl, preload, helper, devTools, log }) {
     });
     host.webContents.setWindowOpenHandler(openHandler);
     host.webContents.on('did-create-window', (child, details) => wire(details.frameName, child));
+    if (process.env.YOURMAC_DEBUG_INPUT === '1') {
+      host.webContents.on('before-input-event', (_e, i) => log(`[input] host ${i.type} ${i.key}`));
+    }
     host.webContents.on('render-process-gone', (_e, details) => {
       log(`renderer gone: ${details.reason}`);
       // Without the host page nothing works: restore Windows and leave.
