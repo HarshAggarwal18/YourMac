@@ -1,7 +1,9 @@
 import { menuBarFor, shortcutItems } from './menus';
 import { power } from './power';
 import { isEditable, matches } from './shortcuts';
+import { isShellMode } from './native';
 import { activeAppId, sys } from './store';
+import { forEachSurface } from './surface';
 
 /** Text-editing shortcuts that an input or editor should handle natively. */
 const TEXT_KEYS = new Set(['⌘Z', '⇧⌘Z', '⌘X', '⌘C', '⌘V', '⌘A']);
@@ -16,9 +18,35 @@ function fieldKey(sc: string): boolean {
   return !/[⌘⌃⌥]/.test(sc) && !/^⇧?F\d+$/.test(sc);
 }
 
+/**
+ * Shell mode with the native helper: the helper owns the system shortcuts
+ * (Alt+Space, Win+Tab...) globally, so the page must not also react to the
+ * classic ones (Ctrl+Space would steal the input-method switch, F3/F4 the
+ * laptop's Fn keys).
+ */
+let globalKeys = false;
+export function setGlobalShortcuts(on: boolean) {
+  globalKeys = on;
+}
+
 let screenshotHandler: (() => void) | null = null;
 export function setScreenshotHandler(fn: () => void) {
   screenshotHandler = fn;
+}
+
+/** The classic system shortcuts (no helper). Returns true if one matched. */
+function systemShortcut(e: KeyboardEvent, s: ReturnType<typeof sys>, handled: () => void): boolean {
+  const plainF = (k: string) => e.key === k && !e.ctrlKey && !e.altKey;
+  if (matches(e, '⌘Space')) s.toggleOverlay('spotlight');
+  else if (plainF('F3')) s.toggleOverlay('mission');
+  else if (plainF('F4')) s.toggleOverlay('launchpad');
+  else if (plainF('F11')) s.toggleOverlay('desktop');
+  else if (matches(e, '⌥⌘⎋')) s.setOverlay('forcequit');
+  else if (matches(e, '⌃⌘Q')) power.lock();
+  else if (matches(e, '⇧⌘3') || matches(e, '⇧⌘4')) screenshotHandler?.();
+  else return false;
+  handled();
+  return true;
 }
 
 /**
@@ -36,39 +64,9 @@ export function installKeyboard(): () => void {
       e.stopPropagation();
     };
 
-    if (matches(e, '⌘Space')) {
-      handled();
-      s.toggleOverlay('spotlight');
-      return;
-    }
-    if (e.key === 'F3' && !e.ctrlKey && !e.altKey) {
-      handled();
-      s.toggleOverlay('mission');
-      return;
-    }
-    if (e.key === 'F4' && !e.ctrlKey && !e.altKey) {
-      handled();
-      s.toggleOverlay('launchpad');
-      return;
-    }
-    if (e.key === 'F11' && !e.ctrlKey && !e.altKey) {
-      handled();
-      s.toggleOverlay('desktop');
-      return;
-    }
-    if (matches(e, '⌥⌘⎋')) {
-      handled();
-      s.setOverlay('forcequit');
-      return;
-    }
-    if (matches(e, '⌃⌘Q')) {
-      handled();
-      power.lock();
-      return;
-    }
-    if (matches(e, '⇧⌘3') || matches(e, '⇧⌘4')) {
-      handled();
-      screenshotHandler?.();
+    if (globalKeys) {
+      // Only what the helper doesn't cover: app menu shortcuts, then Spaces.
+    } else if (systemShortcut(e, s, handled)) {
       return;
     }
 
@@ -110,6 +108,13 @@ export function installKeyboard(): () => void {
       }
     }
   };
-  window.addEventListener('keydown', onKey);
-  return () => window.removeEventListener('keydown', onKey);
+  if (!isShellMode) {
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }
+  // Shell mode: every YourMac window gets the same dispatcher.
+  return forEachSurface((surface) => {
+    surface.win.addEventListener('keydown', onKey);
+    return () => surface.win.removeEventListener('keydown', onKey);
+  });
 }

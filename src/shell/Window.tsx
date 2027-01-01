@@ -53,13 +53,24 @@ class AppBoundary extends Component<{ appId: string; windowId: string; children:
   }
 }
 
+/** The app inside a window, with its crash screen and loading state. Shared by classic and native windows. */
+export function AppBody({ win }: { win: WindowState }) {
+  const App = useMemo(() => appComponent(win.appId), [win.appId]);
+  return (
+    <WindowContext.Provider value={{ id: win.id, appId: win.appId }}>
+      <AppBoundary appId={win.appId} windowId={win.id}>
+        <Suspense fallback={<div className="app-loading" />}>{App && <App windowId={win.id} props={win.props} />}</Suspense>
+      </AppBoundary>
+    </WindowContext.Provider>
+  );
+}
+
 type Edge = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
 const EDGES: Edge[] = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'];
 const NO_DRAG = 'button, input, textarea, select, a, [contenteditable="true"], [data-no-drag], .traffic, iframe, webview';
 
 export function Window({ win, z }: { win: WindowState; z: number }) {
   const def = appFor(win.appId)!;
-  const App = useMemo(() => appComponent(win.appId), [win.appId]);
   const focused = useSystem((s) => s.focusedId === win.id);
   const spaceIdx = useSystem((s) => s.spaces.findIndex((sp) => sp.id === win.spaceId));
   const curIdx = useSystem((s) => s.spaces.findIndex((sp) => sp.id === s.currentSpace));
@@ -385,11 +396,7 @@ export function Window({ win, z }: { win: WindowState; z: number }) {
         )}
         <TrafficLights windowId={win.id} focused={focused} resizable={resizable} fullscreen={win.fullscreen} style={trafficPos} />
         <div className="window-content">
-          <WindowContext.Provider value={{ id: win.id, appId: win.appId }}>
-            <AppBoundary appId={win.appId} windowId={win.id}>
-              <Suspense fallback={<div className="app-loading" />}>{App && <App windowId={win.id} props={win.props} />}</Suspense>
-            </AppBoundary>
-          </WindowContext.Provider>
+          <AppBody win={win} />
         </div>
         {inMission && (
           <div

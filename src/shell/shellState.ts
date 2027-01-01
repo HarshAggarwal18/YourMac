@@ -12,6 +12,10 @@ interface ShellState {
   missionDrag: string | null;
   /** Dock is revealed (autohide) or a full-screen window lets the menu bar slide in. */
   menubarRevealed: boolean;
+  /** The Downloads stack open above the Dock, anchored at a screen point. */
+  dockStack: { path: string; x: number; y: number } | null;
+  /** An icon is being dragged in the Dock (it keeps the mouse until released). */
+  dockDragging: boolean;
   set: (patch: Partial<Omit<ShellState, 'set'>>) => void;
 }
 
@@ -21,5 +25,7 @@ export const useShell = create<ShellState>()((set) => ({
   missionHover: null,
   missionDrag: null,
   menubarRevealed: false,
+  dockStack: null,
+  dockDragging: false,
   set: (patch) => set(patch),
 }));

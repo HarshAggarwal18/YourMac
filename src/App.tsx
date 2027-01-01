@@ -1,12 +1,27 @@
-import { useEffect, useRef } from 'react';
+import { lazy, Suspense, useEffect, useRef } from 'react';
 import { Shell } from './shell/Shell';
 import { BlackScreen, BootScreen, LockScreen } from './shell/Screens';
 import { ScreenFilter } from './shell/Hosts';
 import { useApplyTheme } from './shell/theme';
 import { startNativeIntegration } from './system/integration';
+import { isShellMode } from './system/native';
 import { useSystem } from './system/store';
 
+// Shell mode (Windows desktop app, opted in): every surface is its own window.
+const ShellHost = lazy(() => import('./shell/native/host').then((m) => ({ default: m.ShellHost })));
+
 export function App() {
+  if (isShellMode) {
+    return (
+      <Suspense fallback={null}>
+        <ShellHost />
+      </Suspense>
+    );
+  }
+  return <ClassicApp />;
+}
+
+function ClassicApp() {
   useApplyTheme();
   const phase = useSystem((s) => s.phase);
   const loggedIn = useRef(false);

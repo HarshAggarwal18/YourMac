@@ -5,10 +5,13 @@ import { formatClock, useBattery, useOnline } from '../system/hooks';
 import { menuBarFor } from '../system/menus';
 import { power } from '../system/power';
 import { useSettings } from '../system/settings';
+import { isShellMode, native } from '../system/native';
 import { activeAppId, sys, useSystem } from '../system/store';
+import { useSurface } from '../system/surface';
 import type { MenuDef } from '../system/types';
 import { wallpaperById } from '../system/wallpapers';
 import { Menu } from './Menu';
+import { activateApp, closeWindow, externalApps, hideApp, minimizeWindow, quitApp, useExternal, useExternalApps, zoomWindow, type ExtApp } from './native/external';
 import { useShell } from './shellState';
 import { BatteryGlyph, ControlCenterGlyph, FocusGlyph, SearchGlyph, WifiGlyph } from './StatusIcons';
 import { useNow } from './useScreen';
@@ -32,8 +35,58 @@ function systemMenu(): MenuDef {
       { separator: true },
       { label: 'Lock Screen', shortcut: '⌃⌘Q', action: () => power.lock() },
       { label: `Log Out ${name}…`, shortcut: '⇧⌘Q', action: () => power.confirm('logout') },
+      ...(isShellMode
+        ? [
+            { separator: true as const },
+            { label: 'Return to Windows', action: () => void native?.window.quit() },
+          ]
+        : []),
     ],
   };
+}
+
+/**
+ * Menus for another app in front (Chrome, Word...). YourMac can't read that
+ * app's own menus, so it offers what it can really do to its windows. No
+ * shortcuts are shown: the keys belong to that app (Ctrl+W closes a tab in a
+ * browser, not the window).
+ */
+function externalMenus(app: ExtApp, front: number): MenuDef[] {
+  const s = sys();
+  const hideOthers = () => {
+    for (const other of externalApps()) if (other.key !== app.key) void hideApp(other);
+    Object.values(s.windows)
+      .filter((w) => w.phase === 'open' && !w.hidden)
+      .forEach((w) => s.minimize(w.id));
+  };
+  return [
+    {
+      title: app.name,
+      items: [
+        { label: `Hide ${app.name}`, action: () => void hideApp(app) },
+        { label: 'Hide Others', action: hideOthers },
+        { separator: true },
+        { label: `Quit ${app.name}`, action: () => void quitApp(app) },
+      ],
+    },
+    {
+      title: 'File',
+      items: [{ label: 'Close Window', action: () => void closeWindow(front) }],
+    },
+    {
+      title: 'Window',
+      items: [
+        { label: 'Minimize', action: () => void minimizeWindow(front) },
+        { label: 'Zoom', action: () => void zoomWindow(front) },
+        { separator: true },
+        ...app.windows.map((w) => ({
+          label: w.title || app.name,
+          checked: w.hwnd === front,
+          action: () => void activateApp({ ...app, windows: [w] }, false),
+        })),
+      ],
+    },
+  ];
 }
 
 export function MenuBar() {
@@ -53,26 +106,47 @@ export function MenuBar() {
   const online = useOnline();
   const now = useNow(showSeconds ? 1000 : 1000);
   const [open, setOpen] = useState<number | null>(null);
+  const surface = useSurface();
+  const win = surface.win;
+  // Shell mode: the menu bar's window is only as tall as the bar until a menu opens.
+  const shellBar = isShellMode && surface.kind === 'menubar' && !!surface.name;
+  const [expanded, setExpanded] = useState(!shellBar);
   const titleRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
   const appId = activeAppId({ focusedId, windows });
+  // Shell mode: another app may be in front.
+  const front = useExternal((s) => s.front);
+  const running3p = useExternalApps();
+  const frontApp = front !== null ? running3p.find((a) => a.windows.some((w) => w.hwnd === front)) : undefined;
   // Rebuild the menus whenever the focused app's state changes.
   const menus = useMemo(
-    () => [systemMenu(), ...menuBarFor(appId, focusedId, appMenus)],
+    () => [systemMenu(), ...(frontApp && front !== null ? externalMenus(frontApp, front) : menuBarFor(appId, focusedId, appMenus))],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [appId, focusedId, appMenus, windows, open],
+    [appId, focusedId, appMenus, windows, open, frontApp, front],
   );
 
   useEffect(() => {
     if (open === null) return;
     const close = (e: PointerEvent) => {
-      if (!(e.target as HTMLElement).closest('.menu, .menubar-title')) setOpen(null);
+      if (!(e.target as Element).closest('.menu, .menubar-title')) setOpen(null);
     };
-    window.addEventListener('pointerdown', close, true);
-    return () => window.removeEventListener('pointerdown', close, true);
-  }, [open]);
+    win.addEventListener('pointerdown', close, true);
+    return () => win.removeEventListener('pointerdown', close, true);
+  }, [open, win]);
 
-  useEffect(() => setOpen(null), [appId]);
+  const isOpen = open !== null;
+  useEffect(() => {
+    if (!shellBar) return;
+    let live = true;
+    void import('./native/surfaces').then(({ setMenubarExpanded }) =>
+      setMenubarExpanded(surface.name!, surface.displayId, isOpen).then(() => live && setExpanded(isOpen)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [shellBar, isOpen, surface.name, surface.displayId]);
+
+  useEffect(() => setOpen(null), [appId, frontApp?.key]);
 
   // Full-screen windows hide the menu bar until the pointer reaches the top.
   useEffect(() => {
@@ -85,9 +159,9 @@ export function MenuBar() {
       if (!r && e.clientY <= 2) useShell.getState().set({ menubarRevealed: true });
       else if (r && e.clientY > 40 && open === null) useShell.getState().set({ menubarRevealed: false });
     };
-    window.addEventListener('pointermove', onMove);
-    return () => window.removeEventListener('pointermove', onMove);
-  }, [fullscreen, open]);
+    win.addEventListener('pointermove', onMove);
+    return () => win.removeEventListener('pointermove', onMove);
+  }, [fullscreen, open, win]);
 
   const darkTop = wallpaperById(wallpaper).darkTop;
   const hidden = (fullscreen && !revealed && open === null) || overlay === 'launchpad' || overlay === 'mission';
@@ -161,7 +235,7 @@ export function MenuBar() {
           {formatClock(new Date(now), { h24: clock24h, seconds: showSeconds, date: showDate })}
         </button>
       </div>
-      {open !== null && menus[open] && (
+      {open !== null && expanded && menus[open] && (
         <Menu
           key={open}
           items={menus[open].items}

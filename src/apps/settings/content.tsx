@@ -455,6 +455,9 @@ function DesktopPane() {
         <Row label="Minimize windows into application icon">
           <Toggle value={set.minimizeToAppIcon} onChange={(v) => set.set({ minimizeToAppIcon: v })} />
         </Row>
+        <Row label="Click the app in front to minimize it" sub="Clicking the Dock icon of the app you are using minimizes its windows.">
+          <Toggle value={set.dockClickMinimizes} onChange={(v) => set.set({ dockClickMinimizes: v })} />
+        </Row>
         <Row label="Automatically hide and show the Dock">
           <Toggle value={set.dockAutohide} onChange={(v) => set.set({ dockAutohide: v })} />
         </Row>

@@ -3,30 +3,35 @@ import { appFor } from '../apps/registry';
 import { AppIcon } from '../icons/AppIcon';
 import { useSettings } from '../system/settings';
 import { sys, useSystem } from '../system/store';
+import { fromScreen, useSurfaceWindow } from '../system/surface';
 import { Menu } from './Menu';
 import './hosts.css';
 
+/** The open context menu. Its position is a screen point (see system/surface). */
 export function ContextMenuHost() {
   const menu = useSystem((s) => s.contextMenu);
+  const win = useSurfaceWindow();
   useEffect(() => {
     if (!menu) return;
     const close = (e: PointerEvent) => {
-      if (!(e.target as HTMLElement).closest('.menu')) sys().closeContextMenu();
+      if (!(e.target as Element).closest('.menu')) sys().closeContextMenu();
     };
-    const t = setTimeout(() => window.addEventListener('pointerdown', close, true), 0);
+    const t = setTimeout(() => win.addEventListener('pointerdown', close, true), 0);
     return () => {
       clearTimeout(t);
-      window.removeEventListener('pointerdown', close, true);
+      win.removeEventListener('pointerdown', close, true);
     };
-  }, [menu]);
+  }, [menu, win]);
   if (!menu) return null;
-  return <Menu key={`${menu.x},${menu.y}`} items={menu.items} x={menu.x} y={menu.y} onClose={() => sys().closeContextMenu()} className="context-menu" />;
+  const p = fromScreen(win, menu.x, menu.y);
+  return <Menu key={`${menu.x},${menu.y}`} items={menu.items} x={p.x} y={p.y} onClose={() => sys().closeContextMenu()} className="context-menu" autoFocus={false} />;
 }
 
 /** Modal alert in the style of a system dialog: icon, bold title, stacked buttons. */
 export function AlertHost() {
   const alert = useSystem((s) => s.alert);
   const ref = useRef<HTMLDivElement>(null);
+  const win = useSurfaceWindow();
   useEffect(() => {
     if (!alert) return;
     ref.current?.querySelector<HTMLButtonElement>('.alert-btn.primary')?.focus();
@@ -45,9 +50,9 @@ export function AlertHost() {
         primary.action?.();
       }
     };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [alert]);
+    win.addEventListener('keydown', onKey, true);
+    return () => win.removeEventListener('keydown', onKey, true);
+  }, [alert, win]);
   if (!alert) return null;
   const stacked = alert.buttons.length > 2;
   return (

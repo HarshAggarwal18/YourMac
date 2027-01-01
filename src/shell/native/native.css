@@ -1,0 +1,146 @@
+/*
+ * Shell mode: every surface is its own transparent native window, so the
+ * page itself must not paint a background, and app windows fill their
+ * native window instead of being positioned on a shared desktop.
+ */
+html[data-surface],
+html[data-surface] body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+}
+html[data-surface] #root {
+  position: fixed;
+  inset: 0;
+}
+
+.window.native {
+  position: fixed;
+  inset: 0;
+  transform: none;
+  transition: none;
+  contain: strict;
+}
+/* Windows draws the shadow and rounds the corners (Windows 11). */
+.window.native .window-frame {
+  border-radius: 0;
+  box-shadow: none;
+}
+.window.native .window-frame::after {
+  border-radius: 0;
+}
+
+/* Drag regions: Windows moves the window, so dragging is as smooth as any native app. */
+.window.native .native-drag {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 52px;
+  -webkit-app-region: drag;
+  z-index: 0;
+}
+.window.native.tb-hud .native-drag {
+  height: 36px;
+}
+.window.native .titlebar,
+.window.native .app-toolbar[data-drag],
+.window.native .tb-spacer,
+.window.native .tb-title {
+  -webkit-app-region: drag;
+}
+.window.native :is(button, input, textarea, select, a, label, summary, [contenteditable='true'], [data-no-drag], [role='button'], [role='tab'], [role='menuitem'], [role='slider'], [tabindex], .traffic, iframe, webview) {
+  -webkit-app-region: no-drag;
+}
+/* The frame itself is focusable for keyboard shortcuts; it must stay draggable. */
+.window.native > .window-frame[tabindex] {
+  -webkit-app-region: initial;
+}
+.window.native .window-content {
+  position: relative;
+  z-index: 1;
+}
+
+/* Mission Control in shell mode: snapshots of real windows. */
+.shell-mc-backdrop {
+  filter: brightness(0.7) saturate(1.1);
+}
+.shell-mc-card {
+  position: absolute;
+  z-index: 10; /* above .mc-backdrop, below the Spaces bar */
+  border-radius: 10px;
+  overflow: visible;
+  cursor: default;
+  transition:
+    transform calc(0.38s * var(--dur)) cubic-bezier(0.25, 0.9, 0.3, 1),
+    width calc(0.38s * var(--dur)) cubic-bezier(0.25, 0.9, 0.3, 1),
+    height calc(0.38s * var(--dur)) cubic-bezier(0.25, 0.9, 0.3, 1);
+}
+.shell-mc-card img,
+.shell-mc-blank {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: 10px;
+  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.35), 0 18px 46px rgba(0, 0, 0, 0.38);
+}
+.shell-mc-blank {
+  background: var(--window-bg);
+}
+.shell-mc-card.hover img,
+.shell-mc-card.hover .shell-mc-blank {
+  box-shadow: 0 0 0 3px var(--accent), 0 18px 46px rgba(0, 0, 0, 0.38);
+}
+.shell-mc-icon {
+  position: absolute;
+  left: 50%;
+  bottom: -18px;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.shell-mc-title {
+  position: absolute;
+  left: 50%;
+  top: calc(100% + 34px);
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+/* Alt+Shift+4: choose an area of the frozen screen. */
+.area-shot {
+  position: fixed;
+  inset: 0;
+  z-index: 500000;
+  cursor: crosshair;
+}
+.area-shot img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.area-shade {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.12);
+}
+.area-sel {
+  position: absolute;
+  outline: 1px solid rgba(255, 255, 255, 0.9);
+  box-shadow: 0 0 0 100000px rgba(0, 0, 0, 0.22);
+  background: transparent;
+}
+.area-size {
+  position: absolute;
+  right: -4px;
+  bottom: -22px;
+  transform: translateX(100%);
+  font: 600 11px/1 var(--font-ui, system-ui);
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7);
+  white-space: nowrap;
+}

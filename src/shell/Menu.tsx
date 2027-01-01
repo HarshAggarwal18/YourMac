@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useSettings } from '../system/settings';
 import { pcLabel } from '../system/shortcuts';
+import { useSurfaceWindow } from '../system/surface';
 import type { MenuItem } from '../system/types';
 import './menu.css';
 
@@ -41,6 +42,7 @@ export function Menu({ items, x, y, onClose, onNavigate, minWidth, className, au
   const [openSub, setOpenSub] = useState<number>(-1);
   const subTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const opened = useRef(performance.now());
+  const win = useSurfaceWindow();
   const visible = items.filter((it) => !('label' in it) || !it.hidden);
 
   useLayoutEffect(() => {
@@ -49,10 +51,10 @@ export function Menu({ items, x, y, onClose, onNavigate, minWidth, className, au
     const r = el.getBoundingClientRect();
     let nx = x;
     let ny = y;
-    if (nx + r.width > window.innerWidth - 4) nx = level > 0 ? x - r.width - (minWidth ?? 0) : window.innerWidth - r.width - 4;
-    if (ny + r.height > window.innerHeight - 4) ny = Math.max(28, window.innerHeight - r.height - 4);
+    if (nx + r.width > win.innerWidth - 4) nx = level > 0 ? x - r.width - (minWidth ?? 0) : win.innerWidth - r.width - 4;
+    if (ny + r.height > win.innerHeight - 4) ny = Math.max(28, win.innerHeight - r.height - 4);
     setPos({ x: Math.max(4, nx), y: ny });
-  }, [x, y, level, minWidth]);
+  }, [x, y, level, minWidth, win]);
 
   useEffect(() => {
     if (level > 0) return;
@@ -92,8 +94,8 @@ export function Menu({ items, x, y, onClose, onNavigate, minWidth, className, au
       e.preventDefault();
       e.stopPropagation();
     };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
+    win.addEventListener('keydown', onKey, true);
+    return () => win.removeEventListener('keydown', onKey, true);
   });
 
   const choose = (it: Item) => {

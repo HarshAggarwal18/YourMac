@@ -66,6 +66,8 @@ export interface SettingsState {
   showRecents: boolean;
   minimizeEffect: MinimizeEffect;
   minimizeToAppIcon: boolean;
+  /** Clicking the Dock icon of the app in front minimizes its windows. */
+  dockClickMinimizes: boolean;
   titlebarDoubleClick: 'zoom' | 'minimize' | 'none';
   clock24h: boolean;
   showSeconds: boolean;
@@ -118,6 +120,7 @@ export const defaultSettings: Data = {
   showRecents: true,
   minimizeEffect: 'genie',
   minimizeToAppIcon: false,
+  dockClickMinimizes: true,
   titlebarDoubleClick: 'zoom',
   clock24h: false,
   showSeconds: false,
