@@ -55,7 +55,7 @@ async function check(name, fn, opts = {}) {
       emit({ test: name, ok: null, skipped: true, detail: err.message });
     } else {
       counts.failed++;
-      emit({ test: name, ok: false, detail: String((err && err.stack) || err).slice(0, 1500) });
+      emit({ test: name, ok: false, detail: String((err && err.stack) || err).slice(0, 4000) });
     }
     return false;
   }
@@ -124,6 +124,15 @@ let host = null;
 let info = null;
 const input = new Input();
 
+// Everything YourMac's main process and pages print, for diagnosing failures.
+const logFile = path.join(OUT, 'electron.log');
+const logTail = [];
+function logLine(line) {
+  fs.appendFileSync(logFile, `${line}\n`);
+  logTail.push(line);
+  if (logTail.length > 40) logTail.shift();
+}
+
 async function launch() {
   app = await _electron.launch({
     // Linux CI containers run as root, where Chromium needs --no-sandbox.
@@ -132,9 +141,51 @@ async function launch() {
     env: { ...process.env, YOURMAC_SHELL: '1', YOURMAC_DEV_URL: DEV_URL },
     timeout: 90000,
   });
-  host = await until('the host page', async () => (await pages()).find((p) => p.host)?.page, 60000, 500);
-  await until('the desktop', () => H(() => window.__yourmacDebug?.system.getState().phase === 'desktop'), 30000);
-  info = await H(() => window.yourmac.desktop.info());
+  const proc = app.process();
+  for (const stream of [proc.stdout, proc.stderr]) {
+    if (stream) readline.createInterface({ input: stream }).on('line', (l) => logLine(`[main] ${l}`));
+  }
+  const watch = (page) => {
+    page.on('console', (m) => logLine(`[page ${m.type()}] ${m.text()}`));
+    page.on('pageerror', (e) => logLine(`[page error] ${e.message}`));
+  };
+  app.windows().forEach(watch);
+  app.on('window', watch);
+  try {
+    host = await until('the host page', async () => (await pages()).find((p) => p.host)?.page, 120000, 500);
+    await until('the desktop', () => H(() => window.__yourmacDebug?.system.getState().phase === 'desktop'), 30000);
+    info = await H(() => window.yourmac.desktop.info());
+  } catch (err) {
+    throw new Error(`${err.message}\n${JSON.stringify(await diagnose().catch((e) => String(e)))}`);
+  }
+}
+
+/** What YourMac looks like when it did not come up as expected. */
+async function diagnose() {
+  const windows = await app
+    .evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows().map((w) => ({
+        url: w.webContents.getURL().slice(0, 120),
+        frame: w.webContents.mainFrame.name,
+        visible: w.isVisible(),
+        bounds: w.getBounds(),
+        loading: w.webContents.isLoading(),
+        crashed: w.webContents.isCrashed(),
+      })),
+    )
+    .catch((e) => `main process: ${e.message}`);
+  const pagesSeen = [];
+  for (const page of app.windows()) {
+    pagesSeen.push({
+      url: page.url().slice(0, 120),
+      state: await page
+        .evaluate(() => ({ name: window.name, mode: window.yourmac?.mode, ready: document.readyState, root: document.getElementById('root')?.childElementCount }))
+        .catch((e) => `evaluate failed: ${e.message.slice(0, 200)}`),
+    });
+  }
+  await screenshot('00-failed-start').catch(() => undefined);
+  const helperExe = path.join(ROOT, 'build', 'native', 'yourmac-helper.exe');
+  return { helperBuilt: fs.existsSync(helperExe), windows, pages: pagesSeen, log: logTail.slice(-25) };
 }
 
 async function pages() {

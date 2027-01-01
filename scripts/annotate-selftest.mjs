@@ -49,7 +49,7 @@ console.log(`::notice title=${prop(`${title}: ${head}`)}::${esc(body)}`);
 if (env) console.log(`::notice title=${prop(title)} environment::${esc(short(env, 1500))}`);
 let failures = 0;
 for (const r of results.filter((x) => x.ok === false)) {
-  if (failures++ < 9) console.log(`::error title=FAIL ${prop(r.test)}::${esc(short(r.detail, 1200))}`);
+  if (failures++ < 9) console.log(`::error title=FAIL ${prop(r.test)}::${esc(short(r.detail, 4000))}`);
 }
 // Details of passing checks, grouped to stay under the per-step annotation limit.
 const details = results.filter((r) => r.ok === true).map((r) => `${r.test}: ${short(r.detail, 300)}`);
