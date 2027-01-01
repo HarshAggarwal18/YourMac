@@ -156,6 +156,215 @@ fn press(keys: &[(u32, bool)]) -> u32 {
     hook::send_keys(&list, 0)
 }
 
+/// Runs a one-shot helper subcommand with `input` on stdin and collects its JSON
+/// lines. Kills it after `secs`, so a stuck shell call fails one check instead of
+/// hanging the whole selftest.
+fn run_once(args: &[&str], input: &str, secs: u64) -> Result<(Vec<Value>, Option<i32>), String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let mut child = Command::new(exe)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let mut stdin = child.stdin.take().ok_or("no stdin")?;
+    let stdout = child.stdout.take().ok_or("no stdout")?;
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        let lines: Vec<Value> = BufReader::new(stdout)
+            .lines()
+            .map_while(Result::ok)
+            .filter_map(|l| serde_json::from_str(&l).ok())
+            .collect();
+        let _ = tx.send(lines);
+    });
+    let _ = stdin.write_all(input.as_bytes());
+    drop(stdin);
+    match rx.recv_timeout(Duration::from_secs(secs)) {
+        Ok(lines) => Ok((lines, child.wait().ok().and_then(|s| s.code()))),
+        Err(_) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            Err(format!("{}: no answer within {secs} s", args.join(" ")))
+        }
+    }
+}
+
+/// Width, height, the number of visible (alpha > 0) pixels and the top-left
+/// pixel's alpha of a PNG file. An opaque corner means the icon came on a plate.
+fn png_info(path: &std::path::Path) -> Option<(u32, u32, usize, u8)> {
+    let bytes = std::fs::read(path).ok()?;
+    let mut reader = png::Decoder::new(std::io::Cursor::new(bytes))
+        .read_info()
+        .ok()?;
+    let mut buf = vec![0; reader.output_buffer_size()?];
+    let frame = reader.next_frame(&mut buf).ok()?;
+    if frame.color_type != png::ColorType::Rgba {
+        return Some((frame.width, frame.height, 0, 0));
+    }
+    let px = buf[..frame.buffer_size()].as_chunks::<4>().0;
+    let visible = px.iter().filter(|p| p[3] > 0).count();
+    let corner = px.first().map_or(0, |p| p[3]);
+    Some((frame.width, frame.height, visible, corner))
+}
+
+/// The installed-app subcommands, run the way Electron runs them: as separate
+/// helper processes. Read-only: nothing is launched and the icons go to a temp
+/// folder that is removed afterwards.
+fn installed_apps(r: &mut Report) {
+    const LIST: &str = "apps-list enumerates the installed apps (more than 10)";
+    const EXPLORER: &str = "apps-list includes File Explorer";
+    const ICONS: &str = "apps-icons writes a 64x64 PNG icon for listed apps";
+    const BAD_KEY: &str = "apps-icons rejects keys that are not plain file names";
+    const RESOLVE: &str =
+        "listed app ids resolve as shell:AppsFolder\\<aumid> (icons and launch use them)";
+
+    let started = Instant::now();
+    let apps: Vec<Value> = match run_once(&["--apps-list"], "", 60) {
+        Ok((lines, code)) => {
+            let reply = lines.last().cloned().unwrap_or(Value::Null);
+            let list = reply["apps"].as_array().cloned().unwrap_or_default();
+            let count = |f: &dyn Fn(&Value) -> bool| list.iter().filter(|a| f(a)).count();
+            r.check(
+                LIST,
+                code == Some(0) && list.len() > 10,
+                json!({
+                    "count": list.len(),
+                    "helperMs": reply["ms"],
+                    "wallMs": started.elapsed().as_millis() as u64,
+                    "exit": code,
+                    "error": reply["error"],
+                    "kinds": {
+                        "packaged": count(&|a| a["kind"] == "packaged"),
+                        "desktop": count(&|a| a["kind"] == "desktop"),
+                        "web": count(&|a| a["kind"] == "web"),
+                        "other": count(&|a| a["kind"] == "other"),
+                    },
+                    "withPackageFullName": count(&|a| a["packageFullName"].is_string()),
+                    "withInstallPath": count(&|a| a["installPath"].is_string()),
+                    "withTarget": count(&|a| a["target"].is_string()),
+                    "first": list.iter().take(8).map(|a| a["name"].clone()).collect::<Vec<_>>(),
+                }),
+            );
+            list
+        }
+        Err(e) => {
+            r.check(LIST, false, e);
+            Vec::new()
+        }
+    };
+
+    let explorer = apps
+        .iter()
+        .find(|a| {
+            a["aumid"]
+                .as_str()
+                .is_some_and(|id| id.eq_ignore_ascii_case("Microsoft.Windows.Explorer"))
+                || a["target"]
+                    .as_str()
+                    .is_some_and(|t| t.to_lowercase().ends_with("explorer.exe"))
+        })
+        .cloned();
+    r.check(
+        EXPLORER,
+        explorer.is_some(),
+        explorer.clone().unwrap_or(Value::Null),
+    );
+
+    // File Explorer plus a Store app if there is one (else any other app).
+    let mut picks: Vec<Value> = explorer.into_iter().collect();
+    let unpicked = |a: &&Value, picks: &[Value]| !picks.iter().any(|p| p["aumid"] == a["aumid"]);
+    if let Some(a) = apps
+        .iter()
+        .find(|a| a["kind"] == "packaged" && unpicked(a, &picks))
+        .or_else(|| apps.iter().find(|a| unpicked(a, &picks)))
+    {
+        picks.push(a.clone());
+    }
+    picks.truncate(2);
+    if picks.is_empty() {
+        r.skip(ICONS, "apps-list returned no apps");
+        r.skip(BAD_KEY, "apps-list returned no apps");
+    } else {
+        let dir =
+            std::env::temp_dir().join(format!("yourmac-selftest-icons-{}", std::process::id()));
+        let mut input = String::new();
+        for (i, a) in picks.iter().enumerate() {
+            input.push_str(&format!("app{i}\t{}\n", a["aumid"].as_str().unwrap_or("")));
+        }
+        input.push_str("../escape\tMicrosoft.Windows.Explorer\n");
+        let started = Instant::now();
+        match run_once(&["--apps-icons", "64", &dir.to_string_lossy()], &input, 60) {
+            Ok((lines, code)) => {
+                let mut all_ok = code == Some(0);
+                let mut icons = Vec::new();
+                for (i, a) in picks.iter().enumerate() {
+                    let key = format!("app{i}");
+                    let reply = lines
+                        .iter()
+                        .find(|l| l["key"] == key.as_str())
+                        .cloned()
+                        .unwrap_or(Value::Null);
+                    let png = png_info(&dir.join(format!("{key}.png")));
+                    all_ok &= reply["ok"] == true
+                        && png.is_some_and(|(w, h, visible, _)| w == 64 && h == 64 && visible > 0);
+                    icons.push(json!({
+                        "name": a["name"],
+                        "aumid": a["aumid"],
+                        "reply": reply,
+                        "png": png.map(|(w, h, visible, corner)| json!({
+                            "w": w, "h": h, "visiblePixels": visible, "cornerAlpha": corner,
+                        })),
+                    }));
+                }
+                r.check(
+                    ICONS,
+                    all_ok,
+                    json!({ "icons": icons, "exit": code, "ms": started.elapsed().as_millis() as u64 }),
+                );
+                let bad = lines.iter().find(|l| l["key"] == "../escape").cloned();
+                r.check(
+                    BAD_KEY,
+                    bad.as_ref().is_some_and(|b| b["ok"] == false),
+                    bad.unwrap_or(Value::Null),
+                );
+            }
+            Err(e) => {
+                r.check(ICONS, false, e.clone());
+                r.check(BAD_KEY, false, e);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    if apps.is_empty() {
+        r.skip(RESOLVE, "apps-list returned no apps");
+        return;
+    }
+    let ids: Vec<String> = apps
+        .iter()
+        .filter_map(|a| a["aumid"].as_str().map(String::from))
+        .collect();
+    let total = ids.len();
+    let started = Instant::now();
+    match super::apps::unresolved(ids) {
+        // A stray entry the shell lists but cannot parse back should not fail CI;
+        // a systematic mismatch between the listed id and the parsing name should.
+        Ok(bad) => r.check(
+            RESOLVE,
+            bad.len() * 20 <= total,
+            json!({
+                "count": total,
+                "unresolved": bad.len(),
+                "examples": bad.iter().take(10).collect::<Vec<_>>(),
+                "ms": started.elapsed().as_millis() as u64,
+            }),
+        ),
+        Err(e) => r.check(RESOLVE, false, e),
+    }
+}
+
 fn work_area_of(h: &mut Helper, primary_rect: &Value) -> Option<Value> {
     let displays = h.call("displays.list", json!({})).ok()?;
     displays
@@ -443,6 +652,8 @@ pub fn run() -> i32 {
             e,
         ),
     }
+
+    installed_apps(&mut r);
 
     // ---- crash safety: kill the helper with the taskbar hidden --------------
     if original_taskbar["found"] == true {

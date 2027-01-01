@@ -12,6 +12,7 @@
 //! one at a time from the message loop.
 
 pub mod appbar;
+pub mod apps;
 pub mod hook;
 pub mod power;
 pub mod procs;
@@ -805,13 +806,16 @@ pub fn main(args: &[String]) -> i32 {
             .map(watchdog::run)
             .unwrap_or(2),
         Some("--selftest") => selftest::run(),
+        Some("--apps-list") => apps::list_cli(),
+        Some("--apps-icons") => apps::icons_cli(&args[2..]),
+        Some("--apps-launch") => apps::launch_cli(args.get(2).map(String::as_str)),
         Some("--version") => {
             println!("{VERSION}");
             0
         }
         None | Some("--serve") => serve(),
         Some(other) => {
-            eprintln!("unknown argument {other}. Use --serve, --restore, --selftest or --version.");
+            eprintln!("unknown argument {other}. Use --serve, --restore, --selftest, --version, --apps-list, --apps-icons or --apps-launch.");
             2
         }
     }
