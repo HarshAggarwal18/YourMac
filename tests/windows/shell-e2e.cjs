@@ -56,11 +56,11 @@ async function check(name, fn, opts = {}) {
     } else {
       counts.failed++;
       // What Windows had in front when it failed.
-      let state = '';
+      let state = `\nlog: ${JSON.stringify(logTail.filter((l) => !l.startsWith('[vite]')).slice(-30))}`;
       if (IS_WIN) {
         const fg = await input.cmd('fg').catch((e) => e.message);
         const z = await input.cmd('windows').catch((e) => e.message);
-        state = `\nforeground: ${JSON.stringify(fg)}\nwindows front to back: ${JSON.stringify(z.windows || z)}`;
+        state += `\nforeground: ${JSON.stringify(fg)}\nwindows front to back: ${JSON.stringify(z.windows || z)}`;
       }
       emit({ test: name, ok: false, detail: `${String((err && err.stack) || err).slice(0, 7000)}${state}`.slice(0, 11000) });
     }

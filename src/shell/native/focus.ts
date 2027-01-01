@@ -34,17 +34,17 @@ function handBack() {
     const s = useSystem.getState();
     const ext = useExternal.getState();
     if (modal(s) || ext.front !== null || anyWindowActive()) return; // something already has focus
-    if (b) {
-      // Back to what you were using when it opened. Windows keeps the hidden
-      // overlay active, so without this the keys would go nowhere.
-      if (b.windowId && s.windows[b.windowId]) focusNative(b.windowId);
-      else if (b.external !== null && ext.windows[b.external]) void focusWindow(b.external);
-      return;
-    }
+    // Focus in a bar or the desktop is on purpose. Focus left in the overlay
+    // is not: Windows keeps a hidden window active, so without this the keys
+    // would go to the closed overlay.
     const f = focusedSurface();
-    if (f && f.kind !== 'overlay' && !s.focusedId) return; // focus is in a bar or the desktop on purpose
-    if (s.focusedId) focusNative(s.focusedId);
-    else if (ext.lastFront !== null && ext.windows[ext.lastFront]) void focusWindow(ext.lastFront);
+    if (f && f.kind !== 'overlay') return;
+    // Back to what was in use when it opened.
+    const windowId = b ? b.windowId : s.focusedId;
+    const external = b ? b.external : ext.lastFront;
+    if (import.meta.env.DEV) console.info(`[focus] hand back to ${windowId ?? external ?? 'nothing'}`);
+    if (windowId && s.windows[windowId]) focusNative(windowId);
+    else if (external !== null && ext.windows[external]) void focusWindow(external);
   }, 150);
 }
 
