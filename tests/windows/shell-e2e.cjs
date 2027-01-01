@@ -309,6 +309,79 @@ function mustHaveDrawn(what, share) {
   if (share !== null && share < 0.015) throw new Error(`${what} reported open, but only ${(share * 100).toFixed(1)}% of the screen changed: it was not drawn`);
 }
 
+/** Every surface window as Electron sees it, and whether Windows has it in the always-on-top band. */
+async function surfaceStates() {
+  const electron = await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()
+      .filter((w) => w.webContents.mainFrame.name.startsWith('surface:'))
+      .map((w) => ({
+        frame: w.webContents.mainFrame.name,
+        title: w.getTitle(),
+        bounds: w.getBounds(),
+        visible: w.isVisible(),
+        onTop: w.isAlwaysOnTop(),
+        focused: w.isFocused(),
+      })),
+  );
+  if (!IS_WIN) return electron;
+  const z = (await input.cmd('windows')).windows || [];
+  return electron.map((e) => {
+    const i = z.findIndex((w) => w.title === e.title);
+    return { ...e, osTopmost: i >= 0 ? z[i].topmost : null, zIndex: i };
+  });
+}
+
+/**
+ * What the overlay page itself is doing: visible to the page, focused, drawing
+ * frames (requestAnimationFrame only runs while Chromium paints the window).
+ * Also sends Chromium's own picture of the page, to tell "not drawn by
+ * Chromium" from "drawn but not shown by Windows".
+ */
+async function overlayDiag(label) {
+  const overlay = await surface('overlay');
+  const page = await overlay
+    .evaluate(
+      () =>
+        new Promise((resolve) => {
+          let frames = 0;
+          const tick = () => {
+            frames++;
+            if (frames < 1000) requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+          setTimeout(
+            () =>
+              resolve({
+                visibility: document.visibilityState,
+                hasFocus: document.hasFocus(),
+                active: document.activeElement ? `${document.activeElement.tagName}.${document.activeElement.className}` : null,
+                framesIn500ms: frames,
+                elements: document.body ? document.body.querySelectorAll('*').length : 0,
+              }),
+            500,
+          );
+        }),
+    )
+    .catch((e) => ({ error: e.message }));
+  const shot = await app
+    .evaluate(async ({ BrowserWindow }) => {
+      const w = BrowserWindow.getAllWindows().find((x) => x.webContents.mainFrame.name.startsWith('surface:overlay:'));
+      if (!w) return null;
+      const img = await w.webContents.capturePage();
+      if (img.isEmpty()) return { empty: true };
+      for (const width of [400, 320, 256]) {
+        for (const quality of [50, 35]) {
+          const jpeg = img.resize({ width }).toJPEG(quality);
+          if (jpeg.length <= 9000) return { jpeg: jpeg.toString('base64') };
+        }
+      }
+      return { tooBig: true };
+    })
+    .catch((e) => ({ error: e.message }));
+  if (shot && shot.jpeg) emit({ screenshot: `${label}-overlay-page`, jpeg: shot.jpeg });
+  return { page, capture: shot ? (shot.jpeg ? 'sent as a screenshot' : shot) : 'no overlay window', surfaces: await surfaceStates() };
+}
+
 /** The BrowserWindow of a YourMac window (frame name win:<id>), seen from the main process. */
 const nativeWin = (name) =>
   app.evaluate(({ BrowserWindow }, n) => {
@@ -354,17 +427,41 @@ async function main() {
       const names = (await pages()).map((p) => p.name);
       return want.every((w) => names.includes(w)) && names;
     }, 20000);
-    const menubar = await surface('menubar');
-    const geo = await menubar.evaluate(() => ({ x: window.screenX, y: window.screenY, w: window.innerWidth, h: window.innerHeight }));
     const d = info.displays.find((x) => String(x.id) === primaryId());
-    // Give the AppBars time to change the work area, which moves windows.
+    const db = d.bounds;
+    // Give the AppBars time to change the work area (which moves windows) and YourMac time to put them back.
     await sleep(2500);
-    const geo2 = await menubar.evaluate(() => ({ x: window.screenX, y: window.screenY, w: window.innerWidth, h: window.innerHeight }));
-    if (geo2.h !== info.menubarHeight || geo2.y !== d.bounds.y || geo2.w !== d.bounds.width) {
-      const all = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((w) => ({ frame: w.webContents.mainFrame.name, bounds: w.getBounds() })));
-      throw new Error(`menu bar window at ${JSON.stringify(geo2)} (first ${JSON.stringify(geo)}), display ${JSON.stringify(d.bounds)}; windows ${JSON.stringify(all)}`);
+    const states = await surfaceStates();
+    const of = (kind) => states.find((x) => x.frame === `surface:${kind}:${primaryId()}`);
+    const problems = [];
+    // Exact on Windows. Linux window managers may keep a full-screen window a pixel smaller.
+    const tol = IS_WIN ? 0 : 2;
+    const same = (a, b) => ['x', 'y', 'width', 'height'].every((k) => Math.abs(a[k] - b[k]) <= tol);
+    for (const kind of ['desktop', 'overlay']) {
+      const st = of(kind);
+      if (!st || !same(st.bounds, db)) problems.push(`${kind} at ${JSON.stringify(st && st.bounds)}, not the whole display`);
     }
-    return { surfaces: have.filter((n) => n.startsWith('surface:')).length, menubar: geo };
+    const mb = of('menubar');
+    // Windows keeps normal windows at least about 39 px tall; the bar itself must be 24 px at the top.
+    if (!mb || mb.bounds.x !== db.x || mb.bounds.y !== db.y || mb.bounds.width !== db.width || mb.bounds.height < info.menubarHeight || mb.bounds.height > 48)
+      problems.push(`menu bar window at ${JSON.stringify(mb && mb.bounds)}`);
+    const bar = await (await surface('menubar')).evaluate(() => {
+      const r = document.querySelector('.menubar')?.getBoundingClientRect();
+      return r ? { top: r.top, height: r.height } : null;
+    });
+    if (!bar || bar.top !== 0 || bar.height !== info.menubarHeight) problems.push(`menu bar element ${JSON.stringify(bar)}`);
+    const dock = of('dock');
+    if (!dock || dock.bounds.y + dock.bounds.height !== db.y + db.height || dock.bounds.width !== db.width) problems.push(`Dock window at ${JSON.stringify(dock && dock.bounds)}, not on the bottom edge`);
+    if (IS_WIN) {
+      for (const kind of ['menubar', 'dock']) {
+        const st = of(kind);
+        if (st && st.osTopmost === false) problems.push(`${kind} is not always on top in Windows (Electron says ${st.onTop})`);
+      }
+      const desk = of('desktop');
+      if (dock && desk && dock.zIndex > desk.zIndex) problems.push('the Dock is behind the desktop window');
+    }
+    if (problems.length) throw new Error(`${problems.join('; ')}\nsurfaces: ${JSON.stringify(states)}\nlog: ${JSON.stringify(logTail.filter((l) => !l.startsWith("[vite]")).slice(-10))}`);
+    return { surfaces: have.filter((n) => n.startsWith('surface:')).length, menubarWindow: mb.bounds, bar, dock: dock.bounds };
   });
 
   await check('the menu bar and Dock reserve screen space (AppBars)', async () => {
@@ -493,12 +590,12 @@ async function main() {
     const over = await input.cmd('fg');
     await input.chord('esc');
     const closed = await until('Spotlight to close', () => store(`d.system.getState().overlay === null`), 4000).catch((e) => e);
-    if (closed instanceof Error) {
+    if (closed instanceof Error || drawn < 0.015) {
+      const diag = await overlayDiag('03');
       // Leave the screen clean for the next checks whatever happened.
       await store(`d.system.getState().setOverlay(null)`).catch(() => undefined);
-      throw new Error(`${closed.message}; while open the foreground was ${JSON.stringify(over)}; screen changed ${drawn}`);
+      throw new Error(`${closed instanceof Error ? closed.message : 'closed with Esc'}; screen changed ${drawn}; while open the foreground was ${JSON.stringify(over)}; ${JSON.stringify(diag)}`);
     }
-    mustHaveDrawn('Spotlight', drawn);
     const back = await until('Notepad back in front', fgIsNotepad, 4000);
     return { whileOpen: over, after: back, screenChanged: drawn };
   }, { windowsOnly: true });
