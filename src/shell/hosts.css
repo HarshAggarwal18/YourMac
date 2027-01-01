@@ -64,12 +64,14 @@
 :root[data-theme='light'] .alert-btn {
   background: rgba(0, 0, 0, 0.06);
 }
-.alert-btn.primary {
+.alert-btn.primary,
+:root[data-theme='light'] .alert-btn.primary {
   background: var(--accent);
   color: #fff;
   box-shadow: none;
 }
-.alert-btn.destructive.primary {
+.alert-btn.destructive.primary,
+:root[data-theme='light'] .alert-btn.destructive.primary {
   background: #ff3b30;
 }
 
