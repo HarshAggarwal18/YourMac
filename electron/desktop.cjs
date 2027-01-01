@@ -137,27 +137,58 @@ function createDesktop({ handle, appUrl, preload, helper, devTools, log }) {
     };
   }
 
+  // Windows keeps a normal window at least about 39 px tall (Electron issues
+  // 5053 and 32171), so a bar may come out taller than asked. Its page only
+  // takes clicks where something is drawn, so the extra strip is harmless.
+  const MIN_NATIVE_HEIGHT = 48;
+  const fits = (b, want) =>
+    b.x === want.x &&
+    b.y === want.y &&
+    b.width === want.width &&
+    (b.height === want.height || (want.height < MIN_NATIVE_HEIGHT && b.height > want.height && b.height <= MIN_NATIVE_HEIGHT));
+  const ON_TOP = /^surface:(menubar|dock|overlay):/;
+
+  // Chromium moves every normal window into the work area when the work area
+  // changes (our own AppBars change it) and then ignores move requests until
+  // its next task (HWNDMessageHandler::OnWindowPosChanging). So the surfaces
+  // are put back a little later, and again once things have settled.
+  const corrections = new Map();
+  let placeTimers = [];
+  function placeSurfacesSoon() {
+    for (const t of placeTimers) clearTimeout(t);
+    placeTimers = [120, 700].map((ms) => setTimeout(placeSurfaces, ms));
+  }
+  function placeSurfaces() {
+    const now = Date.now();
+    for (const [name, child] of windows) {
+      if (!name.startsWith('surface:') || child.isDestroyed()) continue;
+      const want = surfaceBounds.get(name);
+      const b = child.getBounds();
+      if (want && !fits(b, want)) {
+        const recent = (corrections.get(name) || []).filter((t) => now - t < 3000);
+        if (recent.length >= 8) {
+          log(`${name}: keeps moving to ${JSON.stringify(b)}, wanted ${JSON.stringify(want)}`);
+        } else {
+          recent.push(now);
+          child.setBounds(want);
+        }
+        corrections.set(name, recent);
+      }
+      if (ON_TOP.test(name) && child.isVisible()) keepOnTop(child);
+    }
+  }
+  /** Makes sure Windows still has the window in the always-on-top band. */
+  function keepOnTop(child) {
+    if (child.isDestroyed()) return;
+    // setAlwaysOnTop(true) does nothing if Electron already thinks it is on top,
+    // so the flag is cleared first: that always reaches Windows.
+    child.setAlwaysOnTop(false);
+    child.setAlwaysOnTop(true);
+  }
+
   function keepInPlace(name, child) {
-    let pending = false;
-    const fixes = [];
-    const check = () => {
-      if (pending) return;
-      pending = true;
-      setImmediate(() => {
-        pending = false;
-        const want = surfaceBounds.get(name);
-        if (!want || child.isDestroyed()) return;
-        const b = child.getBounds();
-        if (b.x === want.x && b.y === want.y && b.width === want.width && b.height === want.height) return;
-        const now = Date.now();
-        while (fixes.length && now - fixes[0] > 2000) fixes.shift();
-        if (fixes.length >= 10) return log(`${name}: keeps moving to ${JSON.stringify(b)}, wanted ${JSON.stringify(want)}`);
-        fixes.push(now);
-        child.setBounds(want);
-      });
-    };
-    child.on('move', check);
-    child.on('resize', check);
+    child.on('move', placeSurfacesSoon);
+    child.on('resize', placeSurfacesSoon);
   }
 
   function wire(name, child) {
@@ -175,14 +206,9 @@ function createDesktop({ handle, appUrl, preload, helper, devTools, log }) {
       keepInPlace(name, child);
       // Chromium can place a new window inside the work area (below our own
       // menu bar's reserved strip) without a move event: put it where it belongs.
-      const fit = () => {
-        const want = surfaceBounds.get(name);
-        if (want && !child.isDestroyed()) child.setBounds(want);
-      };
-      fit();
-      setTimeout(fit, 0);
-      child.webContents.once('did-finish-load', fit);
-      child.once('show', fit);
+      placeSurfacesSoon();
+      child.webContents.once('did-finish-load', placeSurfacesSoon);
+      child.once('show', placeSurfacesSoon);
       return;
     }
     let t = null;
@@ -313,6 +339,8 @@ function createDesktop({ handle, appUrl, preload, helper, devTools, log }) {
         setTimeout(() => app.exit(0), 50);
         return;
       }
+      // Our AppBars moved (the work area changed): Chromium will have moved the surfaces.
+      if (event === 'appbar.changed') placeSurfacesSoon();
       emit({ type: 'helper', event, data });
     });
     helper.on('restarted', () => {
@@ -355,7 +383,9 @@ function createDesktop({ handle, appUrl, preload, helper, devTools, log }) {
     if (req.bounds) {
       surfaceBounds.set(name, { ...req.bounds });
       w.setBounds(req.bounds);
+      placeSurfacesSoon();
     }
+    const wasVisible = w.isVisible();
     switch (req.mode) {
       case 'hidden':
         w.setIgnoreMouseEvents(true);
@@ -384,6 +414,8 @@ function createDesktop({ handle, appUrl, preload, helper, devTools, log }) {
         break;
     }
     if (typeof req.focusable === 'boolean') w.setFocusable(req.focusable);
+    // A bar or overlay that has just appeared goes back to the top band if it left it.
+    if (!wasVisible && w.isVisible() && ON_TOP.test(name)) keepOnTop(w);
     return true;
   });
 
@@ -447,7 +479,9 @@ function createDesktop({ handle, appUrl, preload, helper, devTools, log }) {
       return null;
     }
     desired.appbars.set(id, spec);
-    return applyAppBar(id, spec);
+    const granted = await applyAppBar(id, spec);
+    placeSurfacesSoon();
+    return granted;
   });
 
   // Other apps' windows, through the helper.
@@ -465,7 +499,9 @@ function createDesktop({ handle, appUrl, preload, helper, devTools, log }) {
     // Remember the wish even before the helper is up: it is applied when it starts.
     desired.taskbar = hide ? { keepAtLogon: !!keepAtLogon } : null;
     if (!helperOk) return null;
-    return helper.call(hide ? 'taskbar.hide' : 'taskbar.show', hide ? desired.taskbar : {});
+    const res = await helper.call(hide ? 'taskbar.hide' : 'taskbar.show', hide ? desired.taskbar : {});
+    placeSurfacesSoon();
+    return res;
   });
 
   handle('desktop:hotkeys', async (_e, config) => {
@@ -542,6 +578,7 @@ function createDesktop({ handle, appUrl, preload, helper, devTools, log }) {
     screen.on('display-added', onDisplays);
     screen.on('display-removed', onDisplays);
     screen.on('display-metrics-changed', onDisplays);
+    screen.on('display-metrics-changed', placeSurfacesSoon);
     await host.loadURL(appUrl);
     return host;
   }

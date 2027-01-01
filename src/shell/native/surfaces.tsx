@@ -93,7 +93,13 @@ export function DesktopSurface() {
 export const MENUBAR_HEIGHT = 24;
 
 export function MenubarSurface() {
-  useSurfaceMode('show');
+  const surface = useSurface();
+  const open = useShell((s) => s.menubarOpen === surface.name);
+  // Windows keeps a normal window at least about 39 px tall, so this window can
+  // be taller than the 24 px bar. Only the bar takes clicks (and, while a menu
+  // is open, the whole screen); the strip below lets them through.
+  useSurfaceMode('passthrough');
+  useHitTest('.menubar', 'passthrough', open);
   return <MenuBar />;
 }
 
@@ -104,7 +110,7 @@ export async function setMenubarExpanded(name: string, displayId: string, open: 
   const b = d.bounds;
   await desktop().surface(name, {
     bounds: open ? b : { x: b.x, y: b.y, width: b.width, height: MENUBAR_HEIGHT },
-    mode: open ? 'capture' : 'show',
+    mode: open ? 'capture' : 'passthrough',
   });
 }
 

@@ -16,6 +16,8 @@ interface ShellState {
   dockStack: { path: string; x: number; y: number } | null;
   /** An icon is being dragged in the Dock (it keeps the mouse until released). */
   dockDragging: boolean;
+  /** Shell mode: the menu bar window (by name) that has a menu open and takes every click. */
+  menubarOpen: string | null;
   set: (patch: Partial<Omit<ShellState, 'set'>>) => void;
 }
 
@@ -27,5 +29,6 @@ export const useShell = create<ShellState>()((set) => ({
   menubarRevealed: false,
   dockStack: null,
   dockDragging: false,
+  menubarOpen: null,
   set: (patch) => set(patch),
 }));

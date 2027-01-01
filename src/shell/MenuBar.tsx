@@ -138,6 +138,9 @@ export function MenuBar() {
   useEffect(() => {
     if (!shellBar) return;
     let live = true;
+    const shell = useShell.getState();
+    if (isOpen) shell.set({ menubarOpen: surface.name! });
+    else if (shell.menubarOpen === surface.name) shell.set({ menubarOpen: null });
     void import('./native/surfaces').then(({ setMenubarExpanded }) =>
       setMenubarExpanded(surface.name!, surface.displayId, isOpen).then(() => live && setExpanded(isOpen)),
     );
