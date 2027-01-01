@@ -18,8 +18,9 @@
     "e2e": "playwright test --trace off",
     "desktop": "npm run build && electron .",
     "desktop:dev": "cross-env YOURMAC_DEV_URL=http://localhost:5173 electron .",
-    "dist:win": "npm run build && electron-builder --win --x64 --publish never",
-    "dist:linux": "npm run build && electron-builder --linux --publish never"
+    "dist:win": "npm run build && npm run helper && electron-builder --win --x64 --publish never",
+    "dist:linux": "npm run build && electron-builder --linux --publish never",
+    "helper": "node scripts/build-helper.mjs"
   },
   "build": {
     "appId": "io.github.yourmac",
@@ -38,7 +39,16 @@
         "zip"
       ],
       "icon": "build/icon.png",
-      "artifactName": "${productName}-${version}-win.${ext}"
+      "artifactName": "${productName}-${version}-win.${ext}",
+      "extraResources": [
+        {
+          "from": "build/native",
+          "to": "native",
+          "filter": [
+            "yourmac-helper.exe"
+          ]
+        }
+      ]
     },
     "nsis": {
       "oneClick": false,

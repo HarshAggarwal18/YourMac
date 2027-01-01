@@ -2,7 +2,8 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # Work branches get the full test run too, including the Windows jobs.
+    branches: [main, 'claude/**']
   pull_request:
   # Publishing a release builds every download and attaches it to the release.
   release:
@@ -34,6 +35,60 @@ jobs:
           name: web
           path: dist
 
+  # The native Windows helper: unit tests, lint, and a live selftest on the
+  # runner's real Windows desktop. Results become annotations on the PR.
+  helper:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: native/helper
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Rust toolchain
+        run: |
+          rustup component add clippy rustfmt
+          rustc --version
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            native/helper/target
+          key: helper-${{ runner.os }}-${{ hashFiles('native/helper/Cargo.lock') }}
+      - name: Format
+        run: cargo fmt --check
+      - name: Lint
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Unit tests
+        run: cargo test --locked
+      - name: Build
+        run: cargo build --release --locked
+      - name: Selftest on the runner's desktop
+        id: selftest
+        shell: cmd
+        timeout-minutes: 5
+        continue-on-error: true
+        run: |
+          target\release\yourmac-helper.exe --selftest > selftest.jsonl
+          set code=%ERRORLEVEL%
+          type selftest.jsonl
+          exit /b %code%
+      - name: Report selftest
+        if: always()
+        run: node ../../scripts/annotate-selftest.mjs selftest.jsonl
+      - name: Restore Windows state whatever happened
+        if: always()
+        run: target\release\yourmac-helper.exe --restore
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: helper
+          path: |
+            native/helper/target/release/yourmac-helper.exe
+            native/helper/selftest.jsonl
+
   windows:
     needs: test
     runs-on: windows-latest
@@ -48,6 +103,12 @@ jobs:
         env:
           # No code-signing certificate: the installer is unsigned.
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: The helper is packaged
+        shell: pwsh
+        run: |
+          $h = 'release\win-unpacked\resources\native\yourmac-helper.exe'
+          if (-not (Test-Path $h)) { Write-Output "::error::$h is missing from the package"; exit 1 }
+          & $h --version
       - uses: actions/upload-artifact@v4
         with:
           name: windows

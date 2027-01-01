@@ -11,3 +11,7 @@ playwright-report/
 *.dll
 *.pdb
 *.tsbuildinfo
+
+# Native helper build output
+build/native/
+native/helper/target/
