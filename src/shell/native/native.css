@@ -14,6 +14,8 @@ html[data-surface] body {
 html[data-surface] #root {
   position: fixed;
   inset: 0;
+  /* base.css paints #root black for the one-window mode. */
+  background: transparent;
 }
 
 .window.native {
