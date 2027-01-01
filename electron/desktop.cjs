@@ -224,6 +224,8 @@ function createDesktop({ handle, appUrl, preload, helper, devTools, log }) {
       child.webContents.on('before-input-event', (_e, i) => log(`[input] ${name} ${i.type} ${i.key}`));
       child.on('focus', () => log(`[input] ${name} window focus`));
       child.on('blur', () => log(`[input] ${name} window blur`));
+      child.on('show', () => log(`[input] ${name} window show`));
+      child.on('hide', () => log(`[input] ${name} window hide`));
     }
     if (!isApp) {
       if (ON_TOP.test(name)) child.setAlwaysOnTop(true, TOP_LEVEL);
@@ -410,6 +412,7 @@ function createDesktop({ handle, appUrl, preload, helper, devTools, log }) {
       placeSurfacesSoon();
     }
     const wasVisible = w.isVisible();
+    if (req.mode && process.env.YOURMAC_DEBUG_INPUT === '1') log(`[input] ${name} mode ${req.mode}${wasVisible ? '' : ' (was hidden)'}`);
     switch (req.mode) {
       case 'hidden':
         w.setIgnoreMouseEvents(true);

@@ -449,8 +449,37 @@ async function overlayDiag(label) {
   );
   if (shot && shot.jpeg) emit({ screenshot: `${label}-overlay-page`, jpeg: shot.jpeg });
   const surfaces = await settle(surfaceStates(), 8000, 'reading surface states');
-  // Read before the direct Esc below, which shows up in the same log.
-  const keys = keysSeen(16);
+  // Read before the steps below, which show up in the same log.
+  const keys = logTail.filter((l) => l.includes('[input]')).slice(-40);
+  // Which repair brings the page back: focusing it, telling Chromium it is
+  // shown again, or hiding and showing the window. Frames and focus after each.
+  const repairs = {};
+  for (const [step, code] of [
+    ['focusPage', 'w.webContents.focus()'],
+    ['showInactive', 'w.showInactive()'],
+    ['hideShow', 'w.hide(); w.show()'],
+  ]) {
+    const did = await settle(
+      app.evaluate(({ BrowserWindow }, [find, js]) => {
+        const w = new Function('BrowserWindow', `return ${find}`)(BrowserWindow);
+        if (!w) return 'no overlay window';
+        new Function('w', js)(w);
+        return 'done';
+      }, [OVERLAY_WINDOW, code]),
+      3000,
+      step,
+    );
+    await sleep(300);
+    const after = await settle(
+      app.evaluate(({ BrowserWindow }, find) => {
+        const w = new Function('BrowserWindow', `return ${find}`)(BrowserWindow);
+        return w && { visible: w.isVisible(), windowFocused: w.isFocused(), pageFocused: w.webContents.isFocused() };
+      }, OVERLAY_WINDOW),
+      3000,
+      'reading focus',
+    );
+    repairs[step] = { did, ...after, frames: await countFrames(overlay, 300) };
+  }
   const sent = await settle(
     app.evaluate(({ BrowserWindow }, find) => {
       const w = new Function('BrowserWindow', `return ${find}`)(BrowserWindow);
@@ -467,6 +496,7 @@ async function overlayDiag(label) {
   return {
     page,
     frames: { overlay: overlayFrames, dock: dockFrames, overlayWhileRedrawing: framesWhileRedrawing, windowMs: 500 },
+    repairs,
     windowsFocus: fg,
     electronFocus,
     keysSeen: keys,
