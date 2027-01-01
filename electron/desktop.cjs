@@ -55,6 +55,10 @@ function createDesktop({ handle, appUrl, preload, helper, devTools, log }) {
   const windows = new Map(); // frame name -> BrowserWindow
   const prepared = new Map(); // frame name -> options from the host page
   const closing = new Set();
+  // Where each surface window belongs. When the work area changes (our own
+  // AppBars, the taskbar), Chromium moves windows that overlap the reserved
+  // space into the work area; the menu bar and Dock must stay where they are.
+  const surfaceBounds = new Map();
   const desired = { appbars: new Map(), taskbar: null, hotkeys: null };
   let helperOk = false;
 
@@ -133,6 +137,29 @@ function createDesktop({ handle, appUrl, preload, helper, devTools, log }) {
     };
   }
 
+  function keepInPlace(name, child) {
+    let pending = false;
+    const fixes = [];
+    const check = () => {
+      if (pending) return;
+      pending = true;
+      setImmediate(() => {
+        pending = false;
+        const want = surfaceBounds.get(name);
+        if (!want || child.isDestroyed()) return;
+        const b = child.getBounds();
+        if (b.x === want.x && b.y === want.y && b.width === want.width && b.height === want.height) return;
+        const now = Date.now();
+        while (fixes.length && now - fixes[0] > 2000) fixes.shift();
+        if (fixes.length >= 10) return log(`${name}: keeps moving to ${JSON.stringify(b)}, wanted ${JSON.stringify(want)}`);
+        fixes.push(now);
+        child.setBounds(want);
+      });
+    };
+    child.on('move', check);
+    child.on('resize', check);
+  }
+
   function wire(name, child) {
     windows.set(name, child);
     const isApp = name.startsWith('win:');
@@ -141,9 +168,13 @@ function createDesktop({ handle, appUrl, preload, helper, devTools, log }) {
     child.on('closed', () => {
       windows.delete(name);
       closing.delete(name);
+      surfaceBounds.delete(name);
       emit({ type: 'closed', name });
     });
-    if (!isApp) return;
+    if (!isApp) {
+      keepInPlace(name, child);
+      return;
+    }
     let t = null;
     const bounds = () => {
       if (t) return;
@@ -186,6 +217,7 @@ function createDesktop({ handle, appUrl, preload, helper, devTools, log }) {
     if (m) options = surfaceOptions(m[1], m[2], opts);
     else if (/^win:[\w-]+$/.test(frameName)) options = appWindowOptions(opts);
     if (!options) return { action: 'deny' };
+    if (m) surfaceBounds.set(frameName, { x: options.x, y: options.y, width: options.width, height: options.height });
     return { action: 'allow', outlivesOpener: false, overrideBrowserWindowOptions: options };
   }
 
@@ -306,7 +338,10 @@ function createDesktop({ handle, appUrl, preload, helper, devTools, log }) {
 
   handle('desktop:surface', async (_e, name, req = {}) => {
     const w = get(name);
-    if (req.bounds) w.setBounds(req.bounds);
+    if (req.bounds) {
+      surfaceBounds.set(name, { ...req.bounds });
+      w.setBounds(req.bounds);
+    }
     switch (req.mode) {
       case 'hidden':
         w.setIgnoreMouseEvents(true);
