@@ -173,6 +173,16 @@ function createDesktop({ handle, appUrl, preload, helper, devTools, log }) {
     });
     if (!isApp) {
       keepInPlace(name, child);
+      // Chromium can place a new window inside the work area (below our own
+      // menu bar's reserved strip) without a move event: put it where it belongs.
+      const fit = () => {
+        const want = surfaceBounds.get(name);
+        if (want && !child.isDestroyed()) child.setBounds(want);
+      };
+      fit();
+      setTimeout(fit, 0);
+      child.webContents.once('did-finish-load', fit);
+      child.once('show', fit);
       return;
     }
     let t = null;
@@ -235,16 +245,20 @@ function createDesktop({ handle, appUrl, preload, helper, devTools, log }) {
     if (child.isMinimized()) child.restore();
     if (!child.isVisible()) child.show();
     child.focus();
-    if (helperOk && !child.isFocused()) {
-      // Windows' foreground lock: only the helper's input trick gets past it.
+    let ok = child.isFocused();
+    if (helperOk) {
+      // isFocused() only means active within YourMac's own thread: Windows'
+      // foreground lock can keep another app in front. The helper checks the real
+      // foreground window and gets past the lock (a no-op if already in front).
       try {
-        const r = await helper.call('window.focus', { hwnd: hwndOf(child) });
-        return !!r.foreground;
+        ok = !!(await helper.call('window.focus', { hwnd: hwndOf(child) })).foreground;
       } catch {
-        return false;
+        ok = false;
       }
     }
-    return child.isFocused();
+    // Activating the window does not always focus the page inside it.
+    if (!child.isDestroyed()) child.webContents.focus();
+    return ok;
   }
 
   async function capture(child, max = 480) {
@@ -448,14 +462,15 @@ function createDesktop({ handle, appUrl, preload, helper, devTools, log }) {
   });
 
   handle('desktop:taskbar', async (_e, hide, keepAtLogon) => {
-    if (!helperOk) return null;
+    // Remember the wish even before the helper is up: it is applied when it starts.
     desired.taskbar = hide ? { keepAtLogon: !!keepAtLogon } : null;
+    if (!helperOk) return null;
     return helper.call(hide ? 'taskbar.hide' : 'taskbar.show', hide ? desired.taskbar : {});
   });
 
   handle('desktop:hotkeys', async (_e, config) => {
-    if (!helperOk) return null;
     desired.hotkeys = config && typeof config === 'object' ? { enabled: !!config.enabled, hotkeys: config.hotkeys || {} } : null;
+    if (!helperOk) return null;
     return helper.call('hotkeys.set', desired.hotkeys || { enabled: false });
   });
 

@@ -31,6 +31,10 @@ const DIST = path.join(__dirname, '..', 'dist');
 
 // No background calls to Google's component updater: YourMac doesn't phone home.
 app.commandLine.appendSwitch('disable-component-update');
+// Chromium stops painting windows it thinks are covered. Its guess is wrong for
+// YourMac's transparent, always-on-top shell windows (the overlays stayed blank
+// on Windows), so it is turned off there.
+if (process.platform === 'win32') app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
