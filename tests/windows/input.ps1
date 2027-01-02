@@ -19,6 +19,9 @@
 #   caption-button <hwnd> <min|max|close>
 #                          centre of that caption button of the window, found by
 #                          WM_NCHITTEST, else by UI Automation (for the test to click)
+#   find-class <class>     every top-level window of that class, shown or not, with
+#                          its process (the helper's traffic-light overlays)
+#   drag                   "Show window contents while dragging" (SPI_GETDRAGFULLWINDOWS)
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'
 using System;
@@ -288,6 +291,69 @@ function Need-Extra {
   if ($null -ne $extraError) { throw "the driver's Genie helpers did not compile: $extraError" }
 }
 
+# Added for the Phase 3a checks (Mac window buttons, Windows settings), compiled
+# on its own for the same reason as the Genie helpers above.
+$lookError = $null
+try {
+  Add-Type -TypeDefinition @'
+using System;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public static class YmLook {
+  public delegate bool EnumProc(IntPtr h, IntPtr l);
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc cb, IntPtr l);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW", SetLastError = true)]
+  static extern bool SpiGetInt(uint action, uint param, ref int value, uint winIni);
+
+  static string ProcessName(uint pid) {
+    try { return Process.GetProcessById((int)pid).ProcessName; } catch { return ""; }
+  }
+
+  // Every top-level window of the class, shown or not (the first 20 listed).
+  public static string FindClass(string cls) {
+    var sb = new StringBuilder();
+    int n = 0, shown = 0;
+    EnumWindows((h, l) => {
+      var c = new StringBuilder(256); GetClassName(h, c, 256);
+      if (c.ToString() != cls) return true;
+      bool vis = IsWindowVisible(h);
+      if (vis) shown++;
+      if (n < 20) {
+        RECT r; GetWindowRect(h, out r);
+        uint pid; GetWindowThreadProcessId(h, out pid);
+        string name = ProcessName(pid).Replace("\\", "/").Replace("\"", "'");
+        if (n > 0) sb.Append(",");
+        sb.Append("{\"hwnd\":" + h.ToInt64() + ",\"pid\":" + pid + ",\"process\":\"" + name + "\",\"visible\":" + (vis ? "true" : "false") + ",\"rect\":[" + r.Left + "," + r.Top + "," + r.Right + "," + r.Bottom + "]}");
+      }
+      n++;
+      return true;
+    }, IntPtr.Zero);
+    return "{\"count\":" + n + ",\"visible\":" + shown + ",\"windows\":[" + sb.ToString() + "]}";
+  }
+
+  // SPI_GETDRAGFULLWINDOWS: 1 when windows show their contents while dragged.
+  public static int DragFullWindows() {
+    int v = 0;
+    if (!SpiGetInt(0x0026, 0, ref v, 0)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+    return v;
+  }
+}
+'@
+} catch {
+  $lookError = ($_.Exception.Message -replace '[\x00-\x1f]+', ' ')
+}
+
+function Need-Look {
+  if ($null -ne $lookError) { throw "the driver's window-look helpers did not compile: $lookError" }
+}
+
 # A caption button found by UI Automation (windows that draw their own title
 # bar, such as the Windows 11 Store Notepad): the centre of the first button
 # whose name or automation id matches, or $null.
@@ -359,6 +425,8 @@ while ($true) {
           else { $out = '{"error":"no ' + $which + ' button at the top of window ' + $parts[1] + ' (neither WM_NCHITTEST nor UI Automation found one)"}' }
         }
       }
+      'find-class' { Need-Look; $out = [YmLook]::FindClass((($parts | Select-Object -Skip 1) -join ' ')) }
+      'drag' { Need-Look; $out = '{"dragFullWindows":' + [YmLook]::DragFullWindows() + '}' }
       default { $out = '{"error":"unknown command"}' }
     }
   } catch {

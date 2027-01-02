@@ -46,7 +46,7 @@ service, or change system files. Explorer keeps running underneath.
 | Switch apps (hold Alt, press Tab) | Alt+Tab |
 | Switch apps backwards | Alt+Shift+Tab |
 | Next window of the same app | Alt + the key above Tab |
-| Spotlight | Alt+Space or Win+S |
+| Spotlight | Alt+Space, Win+S or the Copilot key |
 | Launchpad | Win (tap) or Ctrl+Esc |
 | Mission Control | Win+Tab |
 | Show Desktop | Win+D or Win+M |
@@ -81,7 +81,27 @@ In order of preference:
 5. Start YourMac with `--classic` to skip shell mode for one run.
 
 YourMac writes what it changed to `%LOCALAPPDATA%\YourMac\shell-state.json`
-before changing it, so every one of these paths knows what to put back.
+before changing it, so every one of these paths knows what to put back. That
+includes the Windows settings it changes for the Mac look (light or dark mode,
+the Snap pop-up and snap bar, title bar Shake, the accent colour on title
+bars): each is put back only if it still has the value YourMac wrote, so a
+change you made yourself in Windows Settings in the meantime is kept, and is
+not written again if YourMac's helper restarts after a crash. Windows' light or
+dark mode is only changed once you have picked Light or Dark in YourMac's
+Appearance, never while it is on Auto or still on its default.
+
+YourMac never restarts Explorer, and it puts your values back when you sign
+out. Explorer may read the Snap, snap bar, Shake and title-bar accent values
+only when it starts (not yet verified on a real Windows 11 machine); if so,
+those changes do not show while YourMac runs.
+
+The Mac-style corners and border of other apps' windows are set on each
+window, not in Windows' settings, so they are not in that file. They are reset
+when you turn them off and on every way of leaving except a crash: after a
+crash they stay on the windows that were already open until you close those
+windows (the traffic-light buttons go with the crashed helper at once). While
+YourMac keeps running with corners and borders on, its restarted helper takes
+those windows over and resets them normally later.
 
 ## What has been tested
 

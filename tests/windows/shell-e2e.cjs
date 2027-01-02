@@ -17,6 +17,18 @@
  * is off gets it turned on for this session (never saved) before YourMac
  * starts, and put back at the end.
  *
+ * Phase 3a: real windows get Mac traffic lights (the helper's overlay windows,
+ * class YourMacLights, read back through chrome.status and checked on the real
+ * screen pixels and with real clicks on yellow, green and red), switching the
+ * corners and borders off resets every window the helper touched, Windows'
+ * light/dark mode is left alone until an Appearance is picked and then follows
+ * YourMac's, and the Snap pop-up and Shake are off while it runs (HKCU values
+ * read with reg query, compared with what they were before YourMac started),
+ * and Launchpad hides the windows behind it. After the emergency exit and after
+ * the kill, those Windows settings must be back and no overlay window left.
+ * These read the registry, not Explorer's behaviour: whether Explorer picks the
+ * Snap and Shake values up without restarting is not checked here.
+ *
  * Prints one JSON line per check ({test, ok, detail}), screenshots as
  * {screenshot, jpeg} and a {summary} line: the format scripts/annotate-selftest.mjs
  * reads. Full-size screenshots go to ./shell-e2e/.
@@ -30,6 +42,7 @@
 const { _electron } = require('@playwright/test');
 const { spawn, execFile, execFileSync } = require('node:child_process');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const readline = require('node:readline');
 
@@ -297,15 +310,34 @@ async function grab(id) {
   return { id, cells, t0, t1: Date.now() };
 }
 
-/** Saves a grab() picture as the screenshot `name` (full PNG in OUT, small JPEG for the annotations) and lets it go. */
-async function publishGrab(id, name) {
-  const shot = await app.evaluate((_e, key) => {
-    const img = globalThis.__e2eGrabs && globalThis.__e2eGrabs.get(key);
+/**
+ * Saves a grab() picture as the screenshot `name` (full PNG in OUT, small JPEG
+ * for the annotations) and lets it go. With `crop` ({x, y, w, h}, physical
+ * screen pixels) the screenshot is that part, never scaled up; the whole
+ * screen is kept too, as <name>-full.png.
+ */
+async function publishGrab(id, name, crop) {
+  const scr = crop ? await primaryPhys() : null;
+  const shot = await app.evaluate((_e, [key, c, s]) => {
+    let img = globalThis.__e2eGrabs && globalThis.__e2eGrabs.get(key);
     if (!img) return null;
     globalThis.__e2eGrabs.delete(key);
+    let full = null;
+    if (c) {
+      const size = img.getSize();
+      const fx = size.width / s.w;
+      const fy = size.height / s.h;
+      const x = Math.max(0, Math.min(size.width - 1, Math.round((c.x - s.x) * fx)));
+      const y = Math.max(0, Math.min(size.height - 1, Math.round((c.y - s.y) * fy)));
+      const width = Math.max(1, Math.min(size.width - x, Math.round(c.w * fx)));
+      const height = Math.max(1, Math.min(size.height - y, Math.round(c.h * fy)));
+      full = img.toPNG().toString('base64');
+      img = img.crop({ x, y, width, height });
+    }
+    const natural = img.getSize().width;
     // Annotations carry at most 4096 characters: keep the small copy within three of them.
     let small = null;
-    for (const width of [480, 400, 320, 256]) {
+    for (const width of [480, 400, 320, 256].map((w) => Math.min(w, natural))) {
       for (const quality of [50, 40, 30]) {
         const jpeg = img.resize({ width }).toJPEG(quality);
         if (jpeg.length <= 9000) {
@@ -318,11 +350,13 @@ async function publishGrab(id, name) {
     return {
       png: img.toPNG().toString('base64'),
       jpeg: small ? small.toString('base64') : null,
-      preview: img.resize({ width: 800 }).toJPEG(60).toString('base64'),
+      preview: img.resize({ width: Math.min(800, natural) }).toJPEG(60).toString('base64'),
+      full,
     };
-  }, id);
+  }, [id, crop || null, scr]);
   if (!shot) return false;
   fs.writeFileSync(path.join(OUT, `${name}.png`), Buffer.from(shot.png, 'base64'));
+  if (shot.full) fs.writeFileSync(path.join(OUT, `${name}-full.png`), Buffer.from(shot.full, 'base64'));
   emit({ screenshot: name, jpeg: shot.jpeg, preview: shot.preview });
   return true;
 }
@@ -1010,6 +1044,334 @@ function installWindowWatch() {
   });
 }
 
+// ----------------------------------------------------------------- the look of real windows (Phase 3a)
+// The helper draws Mac traffic lights over each real app window's own caption
+// buttons (one layered window per app window, class YourMacLights) and changes
+// some per-user Windows settings while YourMac runs ("tweaks"). chrome.status and
+// tweaks.status go through the same allowlist the renderer uses
+// (window.yourmac.desktop.helper); the screen, the windows of that class and
+// the registry are read independently of YourMac.
+
+const LIGHTS_CLASS = 'YourMacLights';
+const BUTTONS = ['close', 'minimize', 'maximize'];
+
+const chromeStatus = () => H(() => window.yourmac.desktop.helper('chrome.status'));
+const overlayFor = (st, hwnd) => (st && Array.isArray(st.overlays) && st.overlays.find((o) => Number(o.hwnd) === Number(hwnd))) || null;
+const skippedFor = (st, hwnd) => (st && Array.isArray(st.skipped) && st.skipped.find((o) => Number(o.hwnd) === Number(hwnd))) || null;
+/** chrome.status without the long per-window diagnostics, for failure messages. */
+const statusBrief = (st) =>
+  st && typeof st === 'object'
+    ? {
+        config: st.config,
+        suppressed: st.suppressed,
+        busy: st.busy,
+        windowsBuild: st.windowsBuild,
+        overlays: (st.overlays || []).map((o) => ({ hwnd: o.hwnd, exe: o.exe, visible: o.visible, hiddenBecause: o.hiddenBecause, active: o.active, method: o.method })),
+        skipped: st.skipped,
+        borderErrors: st.borderErrors,
+      }
+    : st;
+
+/** Polls chrome.status until the window has a shown overlay that satisfies pred; returns it. */
+async function waitOverlay(hwnd, what, pred = () => true, timeout = 8000) {
+  let st = null;
+  try {
+    return await until(what, async () => {
+      st = await chromeStatus();
+      const o = overlayFor(st, hwnd);
+      return o && o.visible !== false && pred(o) ? o : null;
+    }, timeout, 200);
+  } catch (err) {
+    throw new Error(`${err.message}\nchrome.status: ${JSON.stringify(statusBrief(st)).slice(0, 3000)}\nthis window: ${JSON.stringify(overlayFor(st, hwnd) || skippedFor(st, hwnd))}`);
+  }
+}
+
+const centreOf = (r) => ({ x: Math.floor(r.x + r.w / 2), y: Math.floor(r.y + r.h / 2) });
+const hexOf = (rgb) => (rgb ? `#${rgb.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')}` : null);
+/** The traffic-light colours (native/helper/src/traffic.rs: #FF5F57, #FEBC2E, #28C840), loosely. */
+const LOOKS = {
+  close: ([r, g, b]) => r > 200 && g < 130 && b < 130,
+  minimize: ([r, g, b]) => r > 200 && g > 140 && g < 225 && b < 110,
+  maximize: ([r, g, b]) => g > 150 && r < 120 && b < 140,
+};
+/** Inactive windows' lights (#D1D1D6 on light, #4D4D52 on dark). */
+const greyish = ([r, g, b]) => Math.max(r, g, b) - Math.min(r, g, b) < 24;
+
+/** Decodes a PNG in the host page, so the channel order (RGBA) is certain. */
+const decodePng = (b64) =>
+  H(async (data) => {
+    const bmp = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
+    const ctx = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d');
+    ctx.drawImage(bmp, 0, 0);
+    return { w: bmp.width, h: bmp.height, data: Array.from(ctx.getImageData(0, 0, bmp.width, bmp.height).data) };
+  }, b64);
+
+/**
+ * The pixels of a rect (physical screen pixels) of a grab() picture, which
+ * stays. Returns at(x, y, r): the mean [R, G, B] of the (2r+1)² pixels around
+ * that screen point, or null outside the rect.
+ */
+async function grabPixels(id, rect) {
+  const scr = await primaryPhys();
+  const crop = await app.evaluate((_e, [key, r, s]) => {
+    const img = globalThis.__e2eGrabs && globalThis.__e2eGrabs.get(key);
+    if (!img) return null;
+    const size = img.getSize();
+    const fx = size.width / s.w;
+    const fy = size.height / s.h;
+    const x = Math.max(0, Math.min(size.width - 1, Math.round((r.x - s.x) * fx)));
+    const y = Math.max(0, Math.min(size.height - 1, Math.round((r.y - s.y) * fy)));
+    const w = Math.max(1, Math.min(size.width - x, Math.round(r.w * fx)));
+    const h = Math.max(1, Math.min(size.height - y, Math.round(r.h * fy)));
+    return { x, y, w, h, fx, fy, png: img.crop({ x, y, width: w, height: h }).toPNG().toString('base64') };
+  }, [id, rect, scr]);
+  if (!crop) throw new Error(`no picture "${id}" to read pixels from`);
+  const px = await decodePng(crop.png);
+  return {
+    at(sx, sy, r = 1) {
+      const cx = Math.round((sx - scr.x) * crop.fx) - crop.x;
+      const cy = Math.round((sy - scr.y) * crop.fy) - crop.y;
+      let n = 0;
+      const sum = [0, 0, 0];
+      for (let y = cy - r; y <= cy + r; y++) {
+        for (let x = cx - r; x <= cx + r; x++) {
+          if (x < 0 || y < 0 || x >= px.w || y >= px.h) continue;
+          const i = (y * px.w + x) * 4;
+          for (let k = 0; k < 3; k++) sum[k] += px.data[i + k];
+          n++;
+        }
+      }
+      return n ? sum.map((v) => v / n) : null;
+    },
+  };
+}
+
+/** The screen colour at the centre of each of an overlay's three buttons, from one grab() picture. */
+async function lightColours(id, o) {
+  const rs = BUTTONS.map((b) => o.buttons[b]);
+  const x0 = Math.min(...rs.map((r) => r.x)) - 4;
+  const y0 = Math.min(...rs.map((r) => r.y)) - 4;
+  const x1 = Math.max(...rs.map((r) => r.x + r.w)) + 4;
+  const y1 = Math.max(...rs.map((r) => r.y + r.h)) + 4;
+  const px = await grabPixels(id, { x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
+  const out = {};
+  for (const b of BUTTONS) {
+    const c = centreOf(o.buttons[b]);
+    const rgb = px.at(c.x, c.y, 1);
+    out[b] = { at: [c.x, c.y], rgb: rgb && rgb.map(Math.round), hex: hexOf(rgb) };
+  }
+  return out;
+}
+
+/** The primary display's work area in physical pixels. */
+const workPhys = () =>
+  app.evaluate(({ screen }) => {
+    const d = screen.getPrimaryDisplay();
+    const b = process.platform === 'win32' ? screen.dipToScreenRect(null, d.workArea) : d.workArea;
+    return { x: b.x, y: b.y, w: b.width, h: b.height };
+  });
+
+/** Moves a real window's visible frame to r (physical pixels) through the helper; returns where it ended up. */
+async function placeWindow(hwnd, r) {
+  await H(([h, b]) => window.yourmac.desktop.helper('window.setBounds', { hwnd: h, ...b }), [hwnd, r]);
+  let now = null;
+  await until(`window ${hwnd} at ${JSON.stringify(r)}`, async () => {
+    now = await winInfo(hwnd);
+    return now && !now.minimized && sameBox(now.rect, r, 4);
+  }, 3000).catch(() => undefined);
+  return now;
+}
+
+/** Puts a real window in front through the helper and waits until Windows says so. */
+async function bringForward(hwnd, what) {
+  const fg = await input.cmd('fg');
+  if (Number(fg.hwnd) === Number(hwnd)) return fg;
+  await H((h) => window.yourmac.desktop.helper('window.focus', { hwnd: h }), hwnd);
+  return until(`${what} in front`, async () => {
+    const f = await input.cmd('fg');
+    return Number(f.hwnd) === Number(hwnd) ? f : null;
+  }, 4000);
+}
+
+/** Opens another, empty Notepad (so closing it asks nothing) and puts it at r; returns its hwnd. */
+async function openNotepad(r) {
+  const known = new Set((await trackedWindows()).map((w) => Number(w.hwnd)));
+  spawn('notepad.exe', [], { detached: true, stdio: 'ignore' }).unref();
+  const w = await until('a second Notepad in YourMac’s window list', async () => (await trackedWindows()).find((x) => !known.has(Number(x.hwnd)) && /notepad\.exe$/i.test(x.exe || '')), 15000);
+  const hwnd = Number(w.hwnd);
+  if (r) await placeWindow(hwnd, r);
+  return hwnd;
+}
+
+/**
+ * Runs fn with "Mac-style window buttons" switched off in YourMac's settings,
+ * as a person can in System Settings: the renderer sends chrome.configure
+ * {trafficLights:false} and the helper takes the overlays away, so a click
+ * reaches Windows' own caption buttons of hwnd again. Switched back on after.
+ */
+async function withoutTrafficLights(hwnd, fn) {
+  const was = await store(`d.settings.getState().windowButtons`).catch(() => undefined);
+  if (was !== true) return fn();
+  await store(`d.settings.getState().set({ windowButtons: false })`);
+  let note = 'Mac-style window buttons switched off for this check';
+  try {
+    let st = null;
+    const gone = await until('the traffic lights to leave Notepad', async () => {
+      st = await chromeStatus();
+      return !overlayFor(st, hwnd);
+    }, 6000).then(() => true, () => false);
+    if (!gone) note = `switching "Mac-style window buttons" off did not take Notepad's traffic lights away within 6 s, so the click below may land on them (chrome.status: ${JSON.stringify(statusBrief(st)).slice(0, 1500)})`;
+    const out = await fn();
+    return out && typeof out === 'object' ? { ...out, trafficLights: note } : out;
+  } catch (err) {
+    if (err instanceof Skip || !(err instanceof Error)) throw err;
+    throw new Error(`${err.message}\n(${note})`);
+  } finally {
+    await store(`d.settings.getState().set({ windowButtons: true })`).catch(() => undefined);
+  }
+}
+
+/** The windows of the helper's traffic-light overlay class, as Windows lists them. */
+const lightsWindows = () => input.cmd(`find-class ${LIGHTS_CLASS}`);
+
+/** Throws unless no overlay window is left; returns what the input driver found. */
+async function noOverlaysLeft(when) {
+  let last = null;
+  const ok = await until(`no traffic-light overlay windows ${when}`, async () => {
+    last = await lightsWindows();
+    return last.count === 0;
+  }, 3000, 200).then(() => true, () => false);
+  if (!ok) throw new Error(`${last ? last.count : '?'} traffic-light overlay window(s) (class ${LIGHTS_CLASS}) are still there ${when}: ${JSON.stringify(last && last.windows.slice(0, 5))}`);
+  return { overlayWindows: 0 };
+}
+
+/**
+ * The Windows values YourMac's tweaks change (HKCU, REG_DWORD, null when
+ * absent: native/helper/src/tweaks.rs), read with reg query, plus "Show window
+ * contents while dragging", which is a session setting (SPI), from the driver.
+ */
+const PERSONALIZE_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize';
+const TWEAK_KEYS = [
+  [PERSONALIZE_KEY, ['AppsUseLightTheme', 'SystemUsesLightTheme']],
+  ['HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced', ['EnableSnapAssistFlyout', 'EnableSnapBar', 'DisallowShaking']],
+  ['HKCU\\Software\\Microsoft\\Windows\\DWM', ['ColorPrevalence']],
+];
+/** What Windows does when the value is absent (the same defaults as the helper's). */
+const TWEAK_ABSENT = { AppsUseLightTheme: 1, SystemUsesLightTheme: 1, EnableSnapAssistFlyout: 1, EnableSnapBar: 1, DisallowShaking: 0, ColorPrevalence: 0, DragFullWindows: 1 };
+const TWEAK_VALUES = Object.keys(TWEAK_ABSENT);
+const effective = (vals, name) => (vals[name] === null || vals[name] === undefined ? TWEAK_ABSENT[name] : vals[name]);
+const showValue = (v) => (v === null ? 'absent' : v === undefined ? 'unknown' : String(v));
+
+/** The REG_DWORD values of an HKCU key ({} when the key does not exist). */
+function regQuery(key) {
+  return new Promise((resolve, reject) => {
+    execFile('reg', ['query', key], { windowsHide: true, timeout: 10000 }, (err, stdout, stderr) => {
+      // reg exits with 1 when the key does not exist: then every value is absent.
+      if (err && err.code === 1) return resolve({});
+      if (err) return reject(new Error(`reg query ${key}: ${String(stderr || err.message).trim()}`));
+      const out = {};
+      for (const line of String(stdout).split(/\r?\n/)) {
+        const m = /^\s+(\S+)\s+REG_DWORD\s+0x([0-9a-f]+)\s*$/i.exec(line);
+        if (m) out[m[1]] = parseInt(m[2], 16);
+      }
+      return resolve(out);
+    });
+  });
+}
+
+async function readTweakValues() {
+  const vals = {};
+  for (const [key, names] of TWEAK_KEYS) {
+    const got = await regQuery(key);
+    for (const n of names) vals[n] = Object.prototype.hasOwnProperty.call(got, n) ? got[n] : null;
+  }
+  vals.DragFullWindows = (await input.cmd('drag')).dragFullWindows;
+  return vals;
+}
+
+/** The tweak values before YourMac started: { values } or { error }. */
+let tweakBase = null;
+
+const tweakError = () => (tweakBase && tweakBase.values ? null : `cannot read the Windows settings YourMac changes (reg query, SPI_GETDRAGFULLWINDOWS): ${tweakBase ? tweakBase.error : 'no reading before YourMac started'}`);
+
+/** Throws unless every tweak value is exactly what it was before YourMac started (absent stays absent). */
+async function tweaksRestored(when, timeout = 8000) {
+  const err = tweakError();
+  if (err) throw new Error(err);
+  const base = tweakBase.values;
+  let last = null;
+  const ok = await until(`the Windows settings YourMac changed back ${when}`, async () => {
+    last = await readTweakValues();
+    return TWEAK_VALUES.every((k) => last[k] === base[k]);
+  }, timeout, 250).then(() => true, () => false);
+  if (!ok) {
+    const diff = last ? TWEAK_VALUES.filter((k) => last[k] !== base[k]).map((k) => `${k} is ${showValue(last[k])}, it was ${showValue(base[k])}`) : ['could not read them'];
+    throw new Error(`the Windows settings YourMac changed were not put back ${when}: ${diff.join('; ')}`);
+  }
+  return last;
+}
+
+/**
+ * Three bands of 64x48 sample cells around a window's rect (physical pixels):
+ * `inside`, the cells wholly inside it within `thick` cells of its edge;
+ * `outside`, the cells wholly outside it within `thick` cells of it (and in the
+ * work area, away from the menu bar and the Dock); `inner`, the region of the
+ * cells wholly inside it (for changedShare).
+ */
+function edgeBands(r, scr, work, thick = 2) {
+  const fx = (x) => ((x - scr.x) / scr.w) * CELLS_W;
+  const fy = (y) => ((y - scr.y) / scr.h) * CELLS_H;
+  const inner = { x0: Math.ceil(fx(r.x)), y0: Math.ceil(fy(r.y)), x1: Math.floor(fx(r.x + r.w)), y1: Math.floor(fy(r.y + r.h)) };
+  const cover = { x0: Math.floor(fx(r.x)), y0: Math.floor(fy(r.y)), x1: Math.ceil(fx(r.x + r.w)), y1: Math.ceil(fy(r.y + r.h)) };
+  const rows = { y0: Math.ceil(fy(work.y)), y1: Math.floor(fy(work.y + work.h)) };
+  const inside = [];
+  const outside = [];
+  for (let y = 0; y < CELLS_H; y++) {
+    for (let x = 0; x < CELLS_W; x++) {
+      const i = (y * CELLS_W + x) * 4;
+      if (x >= inner.x0 && x < inner.x1 && y >= inner.y0 && y < inner.y1) {
+        if (x < inner.x0 + thick || x >= inner.x1 - thick || y < inner.y0 + thick || y >= inner.y1 - thick) inside.push(i);
+      } else if (
+        !(x >= cover.x0 && x < cover.x1 && y >= cover.y0 && y < cover.y1) &&
+        x >= cover.x0 - thick && x < cover.x1 + thick && y >= cover.y0 - thick && y < cover.y1 + thick &&
+        y >= rows.y0 && y < rows.y1
+      ) {
+        outside.push(i);
+      }
+    }
+  }
+  return { inside, outside, inner };
+}
+
+/** Median brightness ((R+G+B)/3), mean colour and share of near-white cells, of some RGBA sample cells. */
+function bandStats(cells, list) {
+  if (!cells || !list.length) return null;
+  const br = [];
+  const sum = [0, 0, 0];
+  let white = 0;
+  for (const i of list) {
+    br.push((cells[i] + cells[i + 1] + cells[i + 2]) / 3);
+    for (let k = 0; k < 3; k++) sum[k] += cells[i + k];
+    if (Math.min(cells[i], cells[i + 1], cells[i + 2]) >= 225) white++;
+  }
+  br.sort((a, b) => a - b);
+  return { cells: list.length, median: Math.round(br[br.length >> 1]), mean: hexOf(sum.map((v) => v / list.length)), nearWhite: +(white / list.length).toFixed(2) };
+}
+
+/** A grab() picture as 64x48 sample cells like grab()'s, but certainly in RGBA order (grab()'s are in the platform's). */
+async function rgbCells(id) {
+  const png = await app.evaluate((_e, key) => {
+    const img = globalThis.__e2eGrabs && globalThis.__e2eGrabs.get(key);
+    return img ? img.resize({ width: 64, height: 48 }).toPNG().toString('base64') : null;
+  }, id);
+  if (!png) throw new Error(`no picture "${id}"`);
+  const px = await decodePng(png);
+  return px.w === CELLS_W && px.h === CELLS_H ? px.data : null;
+}
+
+/** Where Microsoft Edge usually is, if the app list does not say. */
+const EDGE_PATHS = ['C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', 'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe'];
+
 // ----------------------------------------------------------------- checks
 
 async function main() {
@@ -1022,6 +1384,11 @@ async function main() {
   if (IS_WIN) {
     anim = await readAnimBaseline();
     emit({ info: 'minimize animation (SPI_GETANIMATION iMinAnimate)', ...anim });
+    // The Windows settings YourMac changes while it runs, and the traffic-light
+    // overlay windows (none yet), before YourMac starts: the exit checks compare.
+    tweakBase = await readTweakValues().then((values) => ({ values }), (e) => ({ error: e.message }));
+    emit({ info: 'Windows settings YourMac changes (HKCU values, null = absent; DragFullWindows from SPI)', ...tweakBase });
+    emit({ info: `traffic-light overlay windows (class ${LIGHTS_CLASS}) before YourMac starts`, ...(await lightsWindows().catch((e) => ({ error: e.message }))) });
   }
 
   const up = await check('shell mode starts with the helper', async () => {
@@ -1680,36 +2047,42 @@ async function main() {
       await H((h) => window.yourmac.desktop.helper('window.restore', { hwnd: h }), hwnd);
       await until('Notepad restored', async () => !(await winInfo(hwnd))?.minimized, 4000);
     }
-    await bringNotepadForward();
-    const button = await input.cmd(`caption-button ${hwnd} min`);
-    await genieMark();
-    await input.cmd(`click ${button.x} ${button.y}`);
-    const problems = [];
-    let entry = null;
-    try {
-      entry = await genieDone(hwnd, 'minimize', 5000);
-    } catch (err) {
-      problems.push(err.message);
-    }
-    if (entry) problems.push(...genieProblems(entry, 'external'));
-    const minimized = await until('Notepad minimized', async () => (await winInfo(hwnd))?.minimized, 3000).then(() => true, () => false);
-    if (!minimized) problems.push(`Notepad is not minimized after a click on its minimize button at ${button.x},${button.y} (found by ${button.via})`);
-    // Back out of the Dock, so the checks after this one still have a Notepad.
-    let restoredThrough = 'nothing: it did not minimize';
-    if (minimized) {
-      const dock = await surface('dock');
-      const tile = await until('its minimized-window tile', () => extwinTileOf(dock, hwnd), 4000).catch(() => null);
-      restoredThrough = tile ? tile.key : npKey ? npKey : 'the helper (no Dock tile to click)';
-      if (tile || npKey) await osClick(dock, tile ? tile.selector : npSel());
-      else await H((h) => window.yourmac.desktop.helper('window.restore', { hwnd: h }), hwnd);
-      const back = await until('Notepad back in front', async () => {
-        const i = await winInfo(hwnd);
-        return i && !i.minimized && (await fgIsNotepad());
-      }, 6000).then(() => true, () => false);
-      if (!back) problems.push(`clicking ${restoredThrough} in the Dock did not bring Notepad back to the front`);
-    }
-    if (problems.length) throw new Error(`${problems.join('; ')}\nbutton: ${JSON.stringify(button)}\nentry: ${JSON.stringify(entry)}`);
-    return { button, entry, restoredThrough };
+    // Phase 3a covers Windows' own caption buttons with the Mac traffic lights,
+    // and a click on the rest of their patch does nothing: switch them off for
+    // this check, so the click reaches Windows' own minimize button. The yellow
+    // traffic light has its own check below.
+    return withoutTrafficLights(hwnd, async () => {
+      await bringNotepadForward();
+      const button = await input.cmd(`caption-button ${hwnd} min`);
+      await genieMark();
+      await input.cmd(`click ${button.x} ${button.y}`);
+      const problems = [];
+      let entry = null;
+      try {
+        entry = await genieDone(hwnd, 'minimize', 5000);
+      } catch (err) {
+        problems.push(err.message);
+      }
+      if (entry) problems.push(...genieProblems(entry, 'external'));
+      const minimized = await until('Notepad minimized', async () => (await winInfo(hwnd))?.minimized, 3000).then(() => true, () => false);
+      if (!minimized) problems.push(`Notepad is not minimized after a click on its minimize button at ${button.x},${button.y} (found by ${button.via})`);
+      // Back out of the Dock, so the checks after this one still have a Notepad.
+      let restoredThrough = 'nothing: it did not minimize';
+      if (minimized) {
+        const dock = await surface('dock');
+        const tile = await until('its minimized-window tile', () => extwinTileOf(dock, hwnd), 4000).catch(() => null);
+        restoredThrough = tile ? tile.key : npKey ? npKey : 'the helper (no Dock tile to click)';
+        if (tile || npKey) await osClick(dock, tile ? tile.selector : npSel());
+        else await H((h) => window.yourmac.desktop.helper('window.restore', { hwnd: h }), hwnd);
+        const back = await until('Notepad back in front', async () => {
+          const i = await winInfo(hwnd);
+          return i && !i.minimized && (await fgIsNotepad());
+        }, 6000).then(() => true, () => false);
+        if (!back) problems.push(`clicking ${restoredThrough} in the Dock did not bring Notepad back to the front`);
+      }
+      if (problems.length) throw new Error(`${problems.join('; ')}\nbutton: ${JSON.stringify(button)}\nentry: ${JSON.stringify(entry)}`);
+      return { button, entry, restoredThrough };
+    });
   }, { windowsOnly: true });
 
   await check('a Windows app bounces in the Dock while it starts', async () => {
@@ -1838,6 +2211,424 @@ async function main() {
     return { icons, launchpadFits: fits, launchpadTiles: lp.length, plates: plates.slice(0, 20) };
   }, { windowsOnly: true });
 
+  // ---- Phase 3a: the look of real windows, and the Windows settings that go with it
+  // After the Phase 2 checks (the yellow button's minimize plays their Genie),
+  // before the idle check. Notepad moves to the upper left with the wallpaper
+  // around it; a second, empty Notepad opens lower right, clear of Notepad's
+  // title bar, and is closed again with its red button.
+  /** Notepad's overlay, once the check below has seen it. */
+  let lit = null;
+  /** The second Notepad's hwnd while it is open. */
+  let np2 = null;
+  const secondNotepadRect = (work) => ({ x: work.x + Math.round(work.w * 0.45), y: work.y + Math.round(work.h * 0.5), w: Math.round(work.w * 0.45), h: Math.round(work.h * 0.4) });
+
+  await check('Windows apps get Mac-style window buttons', async () => {
+    if (!np) skip('Notepad was not tracked');
+    const hwnd = Number(np.hwnd);
+    const setting = await store(`d.settings.getState().windowButtons`);
+    if (setting !== true) throw new Error(`the "Mac-style window buttons on Windows apps" setting is ${JSON.stringify(setting)}: it is on by default in shell mode`);
+    await store(`d.system.getState().setOverlay(null)`);
+    const w0 = await winInfo(hwnd);
+    if (!w0) throw new Error('the helper no longer knows Notepad');
+    if (w0.minimized) {
+      await H((h) => window.yourmac.desktop.helper('window.restore', { hwnd: h }), hwnd);
+      await until('Notepad restored', async () => !(await winInfo(hwnd))?.minimized, 4000);
+    }
+    const work = await workPhys();
+    const want = { x: work.x + Math.round(work.w * 0.08), y: work.y + Math.round(work.h * 0.06), w: Math.round(work.w * 0.55), h: Math.round(work.h * 0.55) };
+    const placed = await placeWindow(hwnd, want);
+    const rect = (placed && placed.rect) || want;
+    if (!np2) np2 = await openNotepad(secondNotepadRect(work));
+    await bringForward(hwnd, 'Notepad');
+    // The pointer on Notepad's text, away from the lights (over them they show their symbols).
+    const rest = { x: rect.x + 60, y: rect.y + Math.round(rect.h / 2) };
+    await input.cmd(`move ${rest.x} ${rest.y}`);
+    // All three over Notepad's top-right caption area (the buttons are physical pixels).
+    const inCaption = (o) => {
+      const s = (Number(o.dpi) || 96) / 96;
+      return BUTTONS.every((b) => {
+        const c = o.buttons && o.buttons[b];
+        return c && c.w > 0 && c.h > 0 && c.x >= rect.x + rect.w - 300 * s && c.x + c.w <= rect.x + rect.w + 2 && c.y >= rect.y - 2 && c.y + c.h <= rect.y + 80 * s;
+      });
+    };
+    const ov = await waitOverlay(hwnd, 'a shown traffic-light overlay on Notepad, active, over its top-right caption buttons', (o) => o.active === true && inCaption(o), 10000);
+    lit = ov;
+    await sleep(400); // the symbols go when the pointer has left
+    const problems = [];
+    const shot = await grab('lights-active');
+    const active = await lightColours(shot.id, ov);
+    const NAMES = { close: 'red', minimize: 'yellow', maximize: 'green' };
+    for (const b of BUTTONS) if (!active[b].rgb || !LOOKS[b](active[b].rgb)) problems.push(`the ${b} button is ${active[b].hex} on screen at ${active[b].at} while Notepad is active, not ${NAMES[b]}`);
+    // Windows' own view: a shown window of the overlay class, the helper's, around the buttons.
+    const wins = await lightsWindows();
+    const mine = wins.windows.find((x) => Number(x.hwnd) === Number(ov.overlay)) || null;
+    if (!mine) problems.push(`Windows lists no ${LIGHTS_CLASS} window ${ov.overlay} (it lists ${wins.count} of them)`);
+    else {
+      if (!mine.visible) problems.push(`the overlay window ${ov.overlay} is not visible in Windows`);
+      if (!/^yourmac-helper$/i.test(mine.process)) problems.push(`the overlay window belongs to "${mine.process}", not yourmac-helper`);
+      const [l, t, r, b] = mine.rect;
+      const inside = BUTTONS.every((k) => ov.buttons[k].x >= l && ov.buttons[k].y >= t && ov.buttons[k].x + ov.buttons[k].w <= r && ov.buttons[k].y + ov.buttons[k].h <= b);
+      if (!inside) problems.push(`the overlay window ${JSON.stringify(mine.rect)} is not where its buttons are (${JSON.stringify(ov.buttons)})`);
+    }
+    // Whether a click can still reach Windows' own close button somewhere (reported, not judged).
+    const windowsClose = await input.cmd(`caption-button ${hwnd} close`).catch((e) => ({ error: e.message }));
+    await publishGrab(shot.id, '10-traffic-lights', { x: rect.x + rect.w - 440, y: rect.y - 12, w: 460, h: 150 });
+
+    // Grey while another window is active.
+    let inactive = null;
+    if (np2) {
+      await bringForward(np2, 'the second Notepad');
+      const ovIn = await waitOverlay(hwnd, 'Notepad’s traffic lights to turn inactive', (o) => o.active === false, 4000);
+      await sleep(400);
+      const g = await grab('lights-inactive');
+      inactive = await lightColours(g.id, ovIn);
+      await dropGrabs();
+      for (const b of BUTTONS) if (!inactive[b].rgb || !greyish(inactive[b].rgb)) problems.push(`the ${b} button is ${inactive[b].hex} at ${inactive[b].at} while another window is active, not grey`);
+    } else problems.push('no second Notepad could be made active');
+    const st = await chromeStatus().catch((e) => ({ error: e.message }));
+    const hexes = (c) => (c ? BUTTONS.map((b) => `${b} ${c[b].hex}`).join(', ') : null);
+    const detail = {
+      colours: { active: hexes(active), inactive: hexes(inactive) },
+      overlay: {
+        hwnd: ov.hwnd,
+        overlay: ov.overlay,
+        buttons: ov.buttons,
+        patch: ov.patch,
+        patchColor: ov.patchColor,
+        windowsButtons: ov.windowsButtons,
+        method: ov.method,
+        kind: ov.kind,
+        dpi: ov.dpi,
+      },
+      active,
+      inactive,
+      overlayWindow: mine,
+      overlayWindows: wins.count,
+      windowsCloseButton: windowsClose,
+      border: Array.isArray(st.borders) ? st.borders.find((x) => Number(x.hwnd) === hwnd) || null : st.borders,
+      borderErrors: st.borderErrors,
+      windowsBuild: st.windowsBuild,
+      notepad: rect,
+    };
+    if (problems.length) throw new Error(`${problems.join('; ')}\n${JSON.stringify(detail)}`);
+    return detail;
+  }, { windowsOnly: true });
+
+  await check('the yellow button minimizes with the Genie, the green one zooms and the red one closes', async () => {
+    if (!lit) skip('Notepad has no traffic lights (see the check above)');
+    const hwnd = Number(np.hwnd);
+    const problems = [];
+    await bringForward(hwnd, 'Notepad');
+    const ov = await waitOverlay(hwnd, 'Notepad’s traffic lights, active', (o) => o.active === true, 5000);
+    const yellow = centreOf(ov.buttons.minimize);
+    await genieMark();
+    await input.cmd(`click ${yellow.x} ${yellow.y}`);
+    let entry = null;
+    try {
+      entry = await genieDone(hwnd, 'minimize', 5000);
+    } catch (err) {
+      problems.push(err.message);
+    }
+    // The overlay posts SC_MINIMIZE: to the helper that is a minimize from outside YourMac.
+    if (entry) problems.push(...genieProblems(entry, 'external'));
+    const minimized = await until('Notepad minimized', async () => (await winInfo(hwnd))?.minimized, 3000).then(() => true, () => false);
+    if (!minimized) problems.push(`Notepad is not minimized after a real click on its yellow button at ${yellow.x},${yellow.y}`);
+    // Back out of the Dock.
+    let restoredThrough = 'nothing: it did not minimize';
+    if (minimized) {
+      const dock = await surface('dock');
+      const tile = await until('its minimized-window tile', () => extwinTileOf(dock, hwnd), 4000).catch(() => null);
+      restoredThrough = tile ? tile.key : npKey || 'the helper (no Dock tile to click)';
+      if (tile || npKey) await osClick(dock, tile ? tile.selector : npSel());
+      else await H((h) => window.yourmac.desktop.helper('window.restore', { hwnd: h }), hwnd);
+      const back = await until('Notepad back in front', async () => {
+        const i = await winInfo(hwnd);
+        const fg = await input.cmd('fg');
+        return i && !i.minimized && Number(fg.hwnd) === hwnd;
+      }, 6000).then(() => true, () => false);
+      if (!back) problems.push(`clicking ${restoredThrough} in the Dock did not bring Notepad back to the front`);
+    }
+    // Green zooms the second, empty Notepad and zooms it back (SC_MAXIMIZE,
+    // then SC_RESTORE); red then closes it (nothing to save, so no prompt).
+    let red = null;
+    let closed = false;
+    const green = { maximized: null, restored: null };
+    try {
+      if (!np2) np2 = await openNotepad(secondNotepadRect(await workPhys()));
+      const second = np2;
+      await bringForward(second, 'the second Notepad');
+      const ov2 = await waitOverlay(second, 'traffic lights on the second Notepad', () => true, 8000);
+      const g1 = centreOf(ov2.buttons.maximize);
+      await input.cmd(`click ${g1.x} ${g1.y}`);
+      green.maximized = await until('the second Notepad to maximize', async () => (await winInfo(second))?.maximized === true, 4000).then(() => true, () => false);
+      if (!green.maximized) problems.push(`the second Notepad is not maximized after a real click on its green button at ${g1.x},${g1.y}`);
+      else {
+        // The lights move with the window's caption buttons.
+        const moved = (o) => Math.abs(centreOf(o.buttons.maximize).x - g1.x) + Math.abs(centreOf(o.buttons.maximize).y - g1.y) > 20;
+        const ovMax = await waitOverlay(second, 'traffic lights on the maximized second Notepad', moved, 6000);
+        const g2 = centreOf(ovMax.buttons.maximize);
+        await input.cmd(`click ${g2.x} ${g2.y}`);
+        green.restored = await until('the second Notepad to restore', async () => (await winInfo(second))?.maximized === false, 4000).then(() => true, () => false);
+        if (!green.restored) problems.push(`the second Notepad is still maximized after a real click on its green button at ${g2.x},${g2.y}`);
+      }
+      const back = (o) => !green.restored || Math.abs(centreOf(o.buttons.close).x - centreOf(ov2.buttons.close).x) <= 6;
+      const ov3 = await waitOverlay(second, 'traffic lights on the second Notepad', back, 6000);
+      red = centreOf(ov3.buttons.close);
+      await input.cmd(`click ${red.x} ${red.y}`);
+      closed = await until('the second Notepad to close', async () => !(await trackedWindows()).some((w) => Number(w.hwnd) === second), 5000).then(() => true, () => false);
+      if (closed) np2 = null;
+      else problems.push(`the second Notepad is still open after a real click on its red button at ${red.x},${red.y} (in front: ${JSON.stringify(await input.cmd('fg').catch((e) => e.message))})`);
+    } catch (err) {
+      problems.push(err.message);
+    }
+    const detail = { yellowAt: [yellow.x, yellow.y], restoredThrough, green, redAt: red && [red.x, red.y], secondClosed: closed, entry };
+    if (problems.length) throw new Error(`${problems.join('; ')}\n${JSON.stringify(detail)}`);
+    return detail;
+  }, { windowsOnly: true });
+  // Whatever happened above, the second Notepad goes.
+  if (np2) {
+    await closeTracked(np2);
+    np2 = null;
+  }
+
+  // DWM corners and borders are set on other apps' windows from outside: turning
+  // the setting off must reset every one (chrome::reset_all; the exit paths
+  // call the same). DWM does not report these attributes back and Windows
+  // Server 2022 has neither, so the helper's own list is what is checked.
+  await check('switching "Mac-style window corners and borders" off resets every window', async () => {
+    const was = await store(`d.settings.getState().windowBorders`);
+    if (was !== true) throw new Error(`"Mac-style window corners and borders" is ${JSON.stringify(was)}: it is on by default`);
+    const st0 = await chromeStatus();
+    const before = Array.isArray(st0.borders) ? st0.borders : [];
+    let after = null;
+    let reset = false;
+    await store(`d.settings.getState().set({ windowBorders: false })`);
+    try {
+      reset = await until('chrome.status to list no window with YourMac’s corners or border', async () => {
+        after = await chromeStatus();
+        return !!after && !!after.config && after.config.border === 'default' && Array.isArray(after.borders) && after.borders.length === 0;
+      }, 6000, 200).then(() => true, () => false);
+    } finally {
+      await store(`d.settings.getState().set({ windowBorders: true })`).catch(() => undefined);
+    }
+    // Back on: the windows get them again (where this Windows has the attributes at all).
+    let again = null;
+    if (before.length) {
+      await until('YourMac’s corners and border back on', async () => {
+        again = await chromeStatus();
+        return Array.isArray(again.borders) && again.borders.length > 0;
+      }, 6000, 200).catch(() => undefined);
+    }
+    const backOn = again && Array.isArray(again.borders) ? again.borders.length : 0;
+    const detail = {
+      windowsBefore: before.length,
+      before: before.slice(0, 5),
+      borderErrors: st0.borderErrors,
+      windowsBuild: st0.windowsBuild,
+      afterOff: after && after.borders,
+      backOn,
+      note: before.length ? undefined : 'no window had them: this Windows refuses DWMWA_WINDOW_CORNER_PREFERENCE and DWMWA_BORDER_COLOR (Windows 11 only), so only the switch itself is checked',
+    };
+    if (!reset) throw new Error(`switching "Mac-style window corners and borders" off left ${after && Array.isArray(after.borders) ? after.borders.length : '?'} window(s) with YourMac’s corners or border (config ${JSON.stringify(after && after.config)})\n${JSON.stringify(detail)}`);
+    if (before.length && !backOn) throw new Error(`switching it back on did not give the windows YourMac’s corners and border again\n${JSON.stringify(detail)}`);
+    return detail;
+  }, { windowsOnly: true });
+
+  await check('Windows light/dark follows YourMac', async () => {
+    const err = tweakError();
+    if (err) throw new Error(err);
+    const base = tweakBase.values;
+    const s = await store(
+      `(() => { const s = d.settings.getState(); return { appearance: s.appearance, appearanceChosen: s.appearanceChosen, windowButtons: s.windowButtons, windowBorders: s.windowBorders, matchWindowsAppearance: s.matchWindowsAppearance, windowsSnapTweaks: s.windowsSnapTweaks }; })()`,
+    );
+    if (s.matchWindowsAppearance !== true) throw new Error(`"Match Windows light/dark mode to YourMac" is ${JSON.stringify(s.matchWindowsAppearance)}: it is on by default (settings: ${JSON.stringify(s)})`);
+    const problems = [];
+    const themeNow = async () => {
+      const v = await regQuery(PERSONALIZE_KEY);
+      return { AppsUseLightTheme: v.AppsUseLightTheme ?? null, SystemUsesLightTheme: v.SystemUsesLightTheme ?? null };
+    };
+    const steps = [];
+    // The default Light is not the person's choice: Windows' own light/dark is left alone until they pick one.
+    if (s.appearanceChosen === false) {
+      const untouched = await themeNow();
+      const same = untouched.AppsUseLightTheme === base.AppsUseLightTheme && untouched.SystemUsesLightTheme === base.SystemUsesLightTheme;
+      steps.push({ appearance: `${s.appearance} (default, not chosen)`, ok: same, ...untouched });
+      if (!same) problems.push(`with YourMac’s default Appearance (never chosen), Windows’ light/dark changed from ${showValue(base.AppsUseLightTheme)} / ${showValue(base.SystemUsesLightTheme)} to ${showValue(untouched.AppsUseLightTheme)} / ${showValue(untouched.SystemUsesLightTheme)}`);
+    }
+    try {
+      // Auto: YourMac follows Windows, so it writes nothing and puts back what it wrote.
+      // Picked in the Appearance pane (appearanceChosen), as a person would.
+      for (const [mode, want] of [['dark', 0], ['auto', null], ['light', 1]]) {
+        await store(`d.settings.getState().set({ appearance: ${JSON.stringify(mode)}, appearanceChosen: true })`);
+        const good = (v) =>
+          want === null
+            ? v.AppsUseLightTheme === base.AppsUseLightTheme && v.SystemUsesLightTheme === base.SystemUsesLightTheme
+            : effective(v, 'AppsUseLightTheme') === want && effective(v, 'SystemUsesLightTheme') === want;
+        let last = null;
+        let ok = await until(`Windows’ light/dark values with YourMac’s appearance ${mode}`, async () => {
+          last = await themeNow();
+          return good(last);
+        }, 6000, 200).then(() => true, () => false);
+        if (ok && want === null) {
+          // And it stays so: nothing writes it back (the feedback loop Auto must not have).
+          await sleep(1500);
+          last = await themeNow();
+          ok = good(last);
+        }
+        steps.push({ appearance: mode, ok, AppsUseLightTheme: last && last.AppsUseLightTheme, SystemUsesLightTheme: last && last.SystemUsesLightTheme });
+        if (!ok) {
+          const expected = want === null ? `what they were before YourMac started (${showValue(base.AppsUseLightTheme)} / ${showValue(base.SystemUsesLightTheme)})` : String(want);
+          problems.push(`with YourMac’s appearance ${mode}, AppsUseLightTheme is ${showValue(last && last.AppsUseLightTheme)} and SystemUsesLightTheme ${showValue(last && last.SystemUsesLightTheme)}, not ${expected}`);
+        }
+      }
+    } finally {
+      await store(`d.settings.getState().set({ appearance: ${JSON.stringify(s.appearance)}, appearanceChosen: ${JSON.stringify(!!s.appearanceChosen)} })`).catch(() => undefined);
+    }
+    // The Snap pop-up, snap bar and Shake off, no accent-coloured title bars
+    // ("Show window contents while dragging" is the person's: not asked for by default).
+    const now = await readTweakValues();
+    const mac = {};
+    if (s.windowsSnapTweaks) Object.assign(mac, { EnableSnapAssistFlyout: 0, EnableSnapBar: 0, DisallowShaking: 1 });
+    else problems.push('"Turn off Windows Snap pop-up and Shake" is off: it is on by default');
+    if (s.windowBorders) mac.ColorPrevalence = 0;
+    for (const [k, v] of Object.entries(mac)) if (effective(now, k) !== v) problems.push(`${k} is ${showValue(now[k])} while YourMac runs, not ${v}`);
+    // Every value that differs from before YourMac started is in the helper's record, or nothing would put it back.
+    const TWEAK_OF = { AppsUseLightTheme: 'darkMode', SystemUsesLightTheme: 'darkMode', EnableSnapAssistFlyout: 'snapFlyout', EnableSnapBar: 'snapBar', DisallowShaking: 'aeroShake', DragFullWindows: 'dragFullWindows', ColorPrevalence: 'accentTitleBars' };
+    const status = await H(() => window.yourmac.desktop.helper('tweaks.status')).catch((e) => ({ error: e.message }));
+    const recorded = status && status.recorded && typeof status.recorded === 'object' ? status.recorded : null;
+    if (!recorded) problems.push(`tweaks.status has no record: ${JSON.stringify(status).slice(0, 500)}`);
+    else {
+      const unrecorded = TWEAK_VALUES.filter((k) => now[k] !== base[k] && !recorded[TWEAK_OF[k]]);
+      if (unrecorded.length) problems.push(`changed but not in the helper's record, so nothing would put them back: ${unrecorded.map((k) => `${k} (${showValue(base[k])} -> ${showValue(now[k])})`).join(', ')}`);
+    }
+    const detail = { steps, whileRunning: now, beforeYourMac: base, settings: s, recorded };
+    if (problems.length) throw new Error(`${problems.join('; ')}\n${JSON.stringify(detail)}`);
+    return detail;
+  }, { windowsOnly: true });
+
+  await check('Launchpad hides the windows behind it', async () => {
+    if (!np) skip('Notepad was not tracked');
+    const hwnd = Number(np.hwnd);
+    await store(`d.system.getState().setOverlay(null)`);
+    const w0 = await winInfo(hwnd);
+    if (!w0) throw new Error('the helper no longer knows Notepad');
+    if (w0.minimized) {
+      await H((h) => window.yourmac.desktop.helper('window.restore', { hwnd: h }), hwnd);
+      await until('Notepad restored', async () => !(await winInfo(hwnd))?.minimized, 4000);
+    }
+    await bringForward(hwnd, 'Notepad');
+    const rect = (await winInfo(hwnd)).rect;
+    const scr = await primaryPhys();
+    const work = await workPhys();
+    // The pointer on Notepad, off the Dock (which magnifies under it).
+    await input.cmd(`move ${rect.x + 60} ${rect.y + Math.round(rect.h / 2)}`);
+    await sleep(500);
+    const before = await grab('lp-hide-before');
+    const beforeRgb = await rgbCells(before.id);
+    let after = null;
+    let afterRgb = null;
+    let blurred = false;
+    await store(`d.system.getState().setOverlay('launchpad')`);
+    try {
+      await until('Launchpad', () => store(`d.system.getState().overlay === 'launchpad'`), 4000);
+      const overlay = await surface('overlay');
+      blurred = await until('Launchpad’s blurred desktop picture (.launchpad.has-bg)', () => overlay.evaluate(() => !!document.querySelector('[data-testid="launchpad"].has-bg')), 4000).then(() => true, () => false);
+      await sleep(700); // its fade-in
+      after = await grab('lp-hide-after');
+      afterRgb = await rgbCells(after.id);
+      await publishGrab(after.id, '11-launchpad-blur');
+    } finally {
+      await store(`d.system.getState().setOverlay(null)`).catch(() => undefined);
+      await until('Launchpad to close', () => store(`d.system.getState().overlay === null`), 4000).catch(() => undefined);
+      await dropGrabs();
+    }
+    // A window that shows through has a visible edge: Notepad's white against
+    // the wallpaper. With the windows hidden, the blurred picture runs on across
+    // where that edge was. Medians, so Launchpad's icons do not count.
+    const bands = edgeBands(rect, scr, work);
+    const stats = (cells) => ({ insideEdge: bandStats(cells, bands.inside), outsideEdge: bandStats(cells, bands.outside) });
+    const b = stats(beforeRgb);
+    const a = stats(afterRgb);
+    if (!b.insideEdge || !b.outsideEdge || !a.insideEdge || !a.outsideEdge) throw new Error(`Notepad at ${JSON.stringify(rect)} leaves nothing to compare: ${bands.inside.length} sample cells inside its edge, ${bands.outside.length} outside`);
+    const c0 = Math.abs(b.insideEdge.median - b.outsideEdge.median);
+    const c1 = Math.abs(a.insideEdge.median - a.outsideEdge.median);
+    const limit = Math.round(Math.max(15, 0.35 * c0));
+    const changed = changedShare(before.cells, after.cells, bands.inner);
+    const detail = {
+      edgeContrast: { before: c0, withLaunchpad: c1, limit },
+      notepadAreaChanged: changed === null ? null : +changed.toFixed(2),
+      blurredPicture: blurred,
+      meanColours: { before: b, withLaunchpad: a },
+      notepad: rect,
+    };
+    if (!blurred) detail.note = 'Launchpad never showed its blurred desktop picture (.launchpad.has-bg), so it kept the translucent look';
+    const problems = [];
+    if (c0 < 40) problems.push(`Notepad does not stand out from what is around it before Launchpad opens (edge contrast ${c0}, at least 40 needed), so this cannot be judged`);
+    else if (c1 > limit) problems.push(`Notepad still shows through Launchpad: its edge contrast is ${c1} with Launchpad open, ${c0} before (at most ${limit})`);
+    if (changed !== null && changed < 0.5) problems.push(`only ${Math.round(changed * 100)}% of Notepad's area changed when Launchpad opened (at least 50%)`);
+    if (problems.length) throw new Error(`${problems.join('; ')}\n${JSON.stringify(detail)}`);
+    return detail;
+  }, { windowsOnly: true });
+
+  await check('Microsoft Edge gets Mac-style window buttons too (report only: EDGE_OVERLAY)', async () => {
+    const listed = apps.find(isEdgeApp);
+    const exe = [listed && /msedge\.exe$/i.test(listed.exe || '') ? listed.exe : null, ...EDGE_PATHS].find((p) => p && fs.existsSync(p));
+    if (!exe) {
+      emit({ info: 'EDGE_OVERLAY=not-found', reason: 'Microsoft Edge is not installed' });
+      skip('Microsoft Edge is not installed');
+    }
+    // A throw-away profile: no first-run pages, nothing of the runner's own Edge.
+    const profile = path.join(os.tmpdir(), `yourmac-e2e-edge-${process.pid}`);
+    const before = new Set((await trackedWindows()).map((w) => Number(w.hwnd)));
+    const isNewEdge = (w) => !before.has(Number(w.hwnd)) && /msedge\.exe$/i.test(w.exe || '');
+    const child = spawn(exe, [`--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-sync', '--new-window', 'about:blank'], { detached: true, stdio: 'ignore' });
+    child.on('error', () => undefined);
+    child.unref();
+    const detail = { exe };
+    let verdict = 'not-found';
+    try {
+      const w = await until('a Microsoft Edge window in YourMac’s window list', async () => (await trackedWindows()).find(isNewEdge), 25000, 300).catch(() => null);
+      if (!w) detail.reason = 'no Edge window was tracked within 25 s';
+      else {
+        detail.window = brief(w);
+        await bringForward(Number(w.hwnd), 'Microsoft Edge').catch((e) => {
+          detail.focus = e.message;
+        });
+        // The helper tries at once and again after 0.3, 1 and 2.5 s.
+        let st = null;
+        const end = Date.now() + 8000;
+        while (Date.now() < end) {
+          st = await chromeStatus().catch((e) => ({ error: e.message }));
+          const o = overlayFor(st, w.hwnd);
+          if (o) {
+            verdict = 'found';
+            detail.overlay = { buttons: o.buttons, visible: o.visible, hiddenBecause: o.hiddenBecause, active: o.active, method: o.method, kind: o.kind, probeMessages: o.probeMessages, patchColor: o.patchColor, className: o.className };
+            break;
+          }
+          const sk = skippedFor(st, w.hwnd);
+          if (sk && (sk.reason !== 'buttonsNotFound' || Number(sk.tries) >= 3)) break;
+          await sleep(300);
+        }
+        if (verdict !== 'found') detail.skipped = skippedFor(st, w.hwnd) || (st && st.error) || 'neither an overlay nor a reason to skip within 8 s';
+      }
+    } finally {
+      for (const x of (await trackedWindows().catch(() => [])).filter(isNewEdge)) await closeTracked(x.hwnd);
+      try {
+        if (child.pid) execFileSync('taskkill', ['/F', '/T', '/PID', String(child.pid)], { stdio: 'ignore' });
+      } catch {
+        /* already gone */
+      }
+      await until('the Edge windows to go', async () => !(await trackedWindows()).some(isNewEdge), 5000).catch(() => undefined);
+      try {
+        fs.rmSync(profile, { recursive: true, force: true });
+      } catch {
+        /* still locked by an Edge process that is going away */
+      }
+    }
+    emit({ info: `EDGE_OVERLAY=${verdict}`, ...detail });
+    return { EDGE_OVERLAY: verdict, ...detail };
+  }, { windowsOnly: true });
+
   await check('idle CPU and memory', async () => {
     await store(`d.system.getState().setOverlay(null)`);
     await sleep(15000);
@@ -1875,9 +2666,19 @@ async function main() {
       return st.taskbarVisible === baseline.taskbarVisible && st.autoHide === baseline.autoHide && sameRect(st.workArea, baseline.workArea) ? st : null;
     }, 8000);
     app = null;
+    const problems = [];
+    const collect = (p) =>
+      p.catch((e) => {
+        problems.push(e.message);
+        return null;
+      });
     // And Windows' own minimize animation, which YourMac turned off for the Genie.
-    const minimizeAnimation = await animRestored('after the emergency exit');
-    return { baseline, after: s, minimizeAnimation };
+    const minimizeAnimation = await collect(animRestored('after the emergency exit'));
+    // And the Windows settings it changed (Phase 3a), with no traffic-light overlay window left.
+    const windowsSettings = await collect(tweaksRestored('after the emergency exit'));
+    const overlays = await collect(noOverlaysLeft('after the emergency exit'));
+    if (problems.length) throw new Error(`${problems.join('; ')}\ntaskbar and work area restored: ${JSON.stringify(s)}`);
+    return { baseline, after: s, minimizeAnimation, windowsSettings, overlays };
   }, { windowsOnly: true });
 
   await check('killing YourMac from outside (taskkill /F /T) restores Windows by itself', async () => {
@@ -1903,6 +2704,17 @@ async function main() {
         return animWhileRunning === 0;
       }, 10000).catch(() => problems.push(`YourMac did not turn Windows’ own minimize animation off after starting again (iMinAnimate ${animWhileRunning})`));
     }
+    // And the Snap pop-up and Shake off again (Phase 3a), so putting them back below means something too.
+    const tweakErr = tweakError();
+    let tweaksWhileRunning = null;
+    if (tweakErr) problems.push(tweakErr);
+    else if (await store(`d.settings.getState().windowsSnapTweaks`).catch(() => false)) {
+      const mac = { EnableSnapAssistFlyout: 0, EnableSnapBar: 0, DisallowShaking: 1 };
+      await until('YourMac to turn the Snap pop-up and Shake off again', async () => {
+        tweaksWhileRunning = await readTweakValues();
+        return Object.entries(mac).every(([k, v]) => effective(tweaksWhileRunning, k) === v);
+      }, 10000, 250).catch(() => problems.push(`YourMac did not turn the Snap pop-up and Shake off again after starting: ${JSON.stringify(tweaksWhileRunning)}`));
+    }
     const pid = app.process().pid;
     const t0 = Date.now();
     execFileSync('taskkill', ['/F', '/T', '/PID', String(pid)], { stdio: 'ignore' });
@@ -1919,8 +2731,26 @@ async function main() {
         return null;
       });
     }
+    // The watchdog puts the Windows settings back from the record; the overlays died with the helper.
+    let windowsSettings = null;
+    if (!tweakErr) {
+      windowsSettings = await tweaksRestored('after the kill (by the watchdog)', 12000).catch((e) => {
+        problems.push(e.message);
+        return null;
+      });
+    }
+    const overlays = await noOverlaysLeft('after the kill').catch((e) => {
+      problems.push(e.message);
+      return null;
+    });
     if (problems.length) throw new Error(`${problems.join('; ')}\ntaskbar and work area restored after ${restoredAfterMs} ms: ${JSON.stringify(s)}`);
-    return { restoredAfterMs, after: s, minimizeAnimation: { whileRunning: animWhileRunning, ...minimizeAnimation } };
+    return {
+      restoredAfterMs,
+      after: s,
+      minimizeAnimation: { whileRunning: animWhileRunning, ...minimizeAnimation },
+      windowsSettings: { whileRunning: tweaksWhileRunning, after: windowsSettings },
+      overlays,
+    };
   }, { windowsOnly: true });
 }
 
@@ -1941,6 +2771,13 @@ main()
       await app.close().catch(() => undefined);
       // The helper puts Windows' minimize animation back as it exits: let it, before the line below.
       if (IS_WIN) await sleep(1500);
+    }
+    // The Windows settings YourMac changes, if they differ from before the test
+    // (only noted: the CI step after this runs the helper's --restore).
+    if (IS_WIN && tweakBase && tweakBase.values) {
+      const now = await readTweakValues().catch(() => null);
+      const changed = now ? TWEAK_VALUES.filter((k) => now[k] !== tweakBase.values[k]) : [];
+      if (changed.length) emit({ info: 'Windows settings differ from before the test', changed: Object.fromEntries(changed.map((k) => [k, { before: tweakBase.values[k], now: now[k] }])) });
     }
     // The minimize animation as this machine had it before the test (the test may have turned it on).
     if (IS_WIN && anim && !anim.error) {
