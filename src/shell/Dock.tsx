@@ -684,7 +684,7 @@ export function Dock() {
 function ExtMiniWindow({ icon, title, shot }: { icon?: string; title: string; shot?: string }) {
   if (!shot) return <NativeAppIcon src={icon} size={256} />;
   return (
-    <div className="mini-thumb" title={title}>
+    <div className="mini-thumb" aria-label={title}>
       <img src={shot} alt="" draggable={false} />
       <div className="mini-badge">
         <NativeAppIcon src={icon} size={22} />
@@ -697,7 +697,7 @@ function ExtMiniWindow({ icon, title, shot }: { icon?: string; title: string; sh
 function MiniWindow({ appId, title, shot }: { appId: string; title: string; shot?: string }) {
   if (shot) {
     return (
-      <div className="mini-thumb" title={title}>
+      <div className="mini-thumb" aria-label={title}>
         <img src={shot} alt="" draggable={false} />
         <div className="mini-badge">
           <AppIcon id={appId} size={22} />
@@ -706,7 +706,7 @@ function MiniWindow({ appId, title, shot }: { appId: string; title: string; shot
     );
   }
   return (
-    <div className="mini-window" title={title}>
+    <div className="mini-window" aria-label={title}>
       <div className="mini-bar">
         <i />
         <i />

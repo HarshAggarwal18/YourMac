@@ -248,6 +248,7 @@ export async function restoreWindow(hwnd: number, from?: Rect | null) {
   const src = from === undefined ? (w ? restoreSourceOf(w) : null) : from;
   const before = minimizeCount.get(hwnd) ?? 0;
   const r = (await call('window.restore', src ? { hwnd, from: src } : { hwnd })) as { ok?: boolean; animated?: boolean } | undefined;
+  if (import.meta.env.DEV) console.info(`[genie] restore ${hwnd} from ${JSON.stringify(src)} -> ${JSON.stringify(r)}`);
   if (r && r.animated) return r;
   if ((minimizeCount.get(hwnd) ?? 0) !== before) return r;
   return focusWindow(hwnd);

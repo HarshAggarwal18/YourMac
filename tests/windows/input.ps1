@@ -257,7 +257,7 @@ public static class YmExtra {
       for (int x = r.Right - 1; x >= left; x -= 4) {
         if (clock.ElapsedMilliseconds > 4000) return "null";
         IntPtr res;
-        long lp = ((long)(y & 0xFFFF) << 16) | (long)(x & 0xFFFF);
+        long lp = (long)(((uint)(y & 0xFFFF) << 16) | (uint)(x & 0xFFFF));
         if (SendMessageTimeout(h, 0x0084, IntPtr.Zero, new IntPtr(lp), 0x0002, 200, out res) == IntPtr.Zero) continue;
         if (res.ToInt64() != code) continue;
         Grow(all, x, y);
