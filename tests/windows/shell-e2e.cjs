@@ -1086,6 +1086,28 @@ async function waitOverlay(hwnd, what, pred = () => true, timeout = 8000) {
   }
 }
 
+/**
+ * Waits until Windows stacks the overlay window directly above its app window
+ * (what a person sees: the traffic lights over the app's own buttons), and
+ * returns how long that took after `since`. A Dock click focuses the window
+ * through the helper, and the overlay must follow within a moment.
+ */
+async function overlayOnTop(hwnd, overlay, since, limitMs = 1000) {
+  let order = null;
+  try {
+    await until('the traffic-light overlay directly above its window in Windows’ z-order', async () => {
+      order = (await input.cmd('windows')).windows || [];
+      const i = order.findIndex((w) => Number(w.hwnd) === Number(hwnd));
+      return i > 0 && Number(order[i - 1].hwnd) === Number(overlay);
+    }, 4000, 50);
+  } catch (err) {
+    throw new Error(`${err.message}\nwindows front to back: ${JSON.stringify((order || []).slice(0, 8))}`);
+  }
+  const ms = Date.now() - since;
+  if (ms > limitMs) throw new Error(`the traffic lights took ${ms} ms to come back over the window after it was brought forward (limit ${limitMs} ms): until then Windows' own buttons show`);
+  return ms;
+}
+
 const centreOf = (r) => ({ x: Math.floor(r.x + r.w / 2), y: Math.floor(r.y + r.h / 2) });
 const hexOf = (rgb) => (rgb ? `#${rgb.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')}` : null);
 /** The traffic-light colours (native/helper/src/traffic.rs: #FF5F57, #FEBC2E, #28C840), loosely. */
@@ -2239,6 +2261,7 @@ async function main() {
     const placed = await placeWindow(hwnd, want);
     const rect = (placed && placed.rect) || want;
     if (!np2) np2 = await openNotepad(secondNotepadRect(work));
+    const focusedAt = Date.now();
     await bringForward(hwnd, 'Notepad');
     // The pointer on Notepad's text, away from the lights (over them they show their symbols).
     const rest = { x: rect.x + 60, y: rect.y + Math.round(rect.h / 2) };
@@ -2252,6 +2275,7 @@ async function main() {
       });
     };
     const ov = await waitOverlay(hwnd, 'a shown traffic-light overlay on Notepad, active, over its top-right caption buttons', (o) => o.active === true && inCaption(o), 10000);
+    const onTopMs = await overlayOnTop(hwnd, ov.overlay, focusedAt);
     lit = ov;
     await sleep(400); // the symbols go when the pointer has left
     const problems = [];
@@ -2317,6 +2341,7 @@ async function main() {
       overlayWindow: mine,
       overlayWindows: wins.count,
       windowsCloseButton: windowsClose,
+      onTopMs,
       border: Array.isArray(st.borders) ? st.borders.find((x) => Number(x.hwnd) === hwnd) || null : st.borders,
       borderErrors: st.borderErrors,
       windowsBuild: st.windowsBuild,
@@ -2330,8 +2355,11 @@ async function main() {
     if (!lit) skip('Notepad has no traffic lights (see the check above)');
     const hwnd = Number(np.hwnd);
     const problems = [];
+    const focusedAt = Date.now();
     await bringForward(hwnd, 'Notepad');
     const ov = await waitOverlay(hwnd, 'Notepad’s traffic lights, active', (o) => o.active === true, 5000);
+    // Never click before the lights are really on top: under them is Windows' own close button.
+    await overlayOnTop(hwnd, ov.overlay, focusedAt);
     const yellow = centreOf(ov.buttons.minimize);
     await genieMark();
     await input.cmd(`click ${yellow.x} ${yellow.y}`);
@@ -2368,8 +2396,10 @@ async function main() {
     try {
       if (!np2) np2 = await openNotepad(secondNotepadRect(await workPhys()));
       const second = np2;
+      const secondAt = Date.now();
       await bringForward(second, 'the second Notepad');
       const ov2 = await waitOverlay(second, 'traffic lights on the second Notepad', () => true, 8000);
+      await overlayOnTop(second, ov2.overlay, secondAt);
       const g1 = centreOf(ov2.buttons.maximize);
       await input.cmd(`click ${g1.x} ${g1.y}`);
       green.maximized = await until('the second Notepad to maximize', async () => (await winInfo(second))?.maximized === true, 4000).then(() => true, () => false);
@@ -2378,6 +2408,7 @@ async function main() {
         // The lights move with the window's caption buttons.
         const moved = (o) => Math.abs(centreOf(o.buttons.maximize).x - g1.x) + Math.abs(centreOf(o.buttons.maximize).y - g1.y) > 20;
         const ovMax = await waitOverlay(second, 'traffic lights on the maximized second Notepad', moved, 6000);
+        await overlayOnTop(second, ovMax.overlay, Date.now(), 4000);
         const g2 = centreOf(ovMax.buttons.maximize);
         await input.cmd(`click ${g2.x} ${g2.y}`);
         green.restored = await until('the second Notepad to restore', async () => (await winInfo(second))?.maximized === false, 4000).then(() => true, () => false);
@@ -2385,6 +2416,7 @@ async function main() {
       }
       const back = (o) => !green.restored || Math.abs(centreOf(o.buttons.close).x - centreOf(ov2.buttons.close).x) <= 6;
       const ov3 = await waitOverlay(second, 'traffic lights on the second Notepad', back, 6000);
+      await overlayOnTop(second, ov3.overlay, Date.now(), 4000);
       red = centreOf(ov3.buttons.close);
       await input.cmd(`click ${red.x} ${red.y}`);
       closed = await until('the second Notepad to close', async () => !(await trackedWindows()).some((w) => Number(w.hwnd) === second), 5000).then(() => true, () => false);

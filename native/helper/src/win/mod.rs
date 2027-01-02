@@ -658,6 +658,24 @@ impl Server {
     }
 
     fn command(&mut self, req: &Request) -> Result<Option<Value>, String> {
+        // YourMac's own actions on a window (Dock clicks, the switcher, Genie
+        // restores, zoom, moves) may not reach the window-buttons thread as
+        // WinEvents: tell it to re-check that window's overlay (position and
+        // z-order) over the next moments. Checks run later, so calling this
+        // before the action is fine.
+        if matches!(
+            req.cmd.as_str(),
+            "window.focus"
+                | "window.restore"
+                | "window.zoom"
+                | "window.setBounds"
+                | "window.placeAboveDesktop"
+                | "window.minimize"
+        ) {
+            if let Some(v) = arg_i64(&req.args, "hwnd") {
+                overlay::nudge(v as isize);
+            }
+        }
         let a = &req.args;
         let v = match req.cmd.as_str() {
             "hello" => {

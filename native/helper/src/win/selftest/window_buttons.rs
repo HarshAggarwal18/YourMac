@@ -29,7 +29,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, GetWindow, IsIconic, IsWindow, IsZoomed, PostMessageW, SetCursorPos,
-    GW_OWNER, WM_CLOSE,
+    GW_HWNDPREV, GW_OWNER, WM_CLOSE,
 };
 
 const LISTED: &str =
@@ -37,6 +37,7 @@ const LISTED: &str =
 const RED_ACTIVE: &str =
     "the overlay's close button is red on screen while Notepad is active (R>200, G<120)";
 const GREY_INACTIVE: &str = "the close button turns grey when another window is active";
+const ON_TOP: &str = "after window.focus raises Notepad again, its overlay is back directly above it within 1 s and red on screen";
 const HOVER: &str = "hovering the buttons shows their symbols (the close button's pixels change)";
 const YELLOW: &str = "clicking the yellow button (SendInput) minimizes Notepad";
 const GREEN: &str = "clicking the green button maximizes Notepad, clicking it again restores it";
@@ -45,10 +46,11 @@ const RED: &str = "clicking the red button closes a second, unmodified Notepad";
 const BORDER: &str =
     "border mac sets DWM round corners and the border colour on Notepad (Windows 11 only)";
 const OFF: &str = "chrome.configure off removes every overlay and resets the DWM attributes";
-const CHECKS: [&str; 10] = [
+const CHECKS: [&str; 11] = [
     LISTED,
     RED_ACTIVE,
     GREY_INACTIVE,
+    ON_TOP,
     HOVER,
     YELLOW,
     GREEN,
@@ -363,6 +365,35 @@ pub fn run(r: &mut Report, h: &mut Helper, primary: &Value) {
             );
         }
         None => r.skip(GREY_INACTIVE, "a second Notepad could not be opened"),
+    }
+
+    // ---- back on top when raised by the helper (a Dock click) --------------------
+    // The second Notepad is in front; raising Notepad again through window.focus
+    // must bring its overlay back over it at once (Windows CI once showed the
+    // helper's own raise was not reported, leaving Windows' buttons visible).
+    match &second {
+        Some(_) => {
+            let ov = overlay_of(&status(h), a)
+                .map(|o| o.get("overlay").and_then(Value::as_i64).unwrap_or(0))
+                .unwrap_or(0);
+            let start = Instant::now();
+            let _ = h.call("window.focus", json!({ "hwnd": a }));
+            let above = |ov: i64| unsafe {
+                GetWindow(hwnd_from_i64(a), GW_HWNDPREV)
+                    .map(|w| w.0 as isize as i64 == ov)
+                    .unwrap_or(false)
+            };
+            let on_top = ov != 0 && wait_until(1000, || above(ov));
+            let ms = start.elapsed().as_millis() as u64;
+            sleep(150);
+            let px = pixel_at(cx, cy);
+            r.check(
+                ON_TOP,
+                on_top && px.is_some_and(reddish),
+                json!({ "overlay": ov, "onTop": on_top, "ms": ms, "pixel": px.map(Rgb::hex), "at": [cx, cy] }),
+            );
+        }
+        None => r.skip(ON_TOP, "a second Notepad could not be opened"),
     }
 
     // ---- symbols on hover ------------------------------------------------------
