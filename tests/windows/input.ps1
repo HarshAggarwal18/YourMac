@@ -273,6 +273,30 @@ public static class YmExtra {
     return "{\"x\":" + ((b[1] + b[3]) / 2) + ",\"y\":" + ((b[2] + b[4]) / 2) + ",\"points\":" + b[0] + ",\"box\":[" + b[1] + "," + b[2] + "," + b[3] + "," + b[4] + "],\"covered\":" + (open[0] > 0 ? "false" : "true") + "}";
   }
 
+  [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attr, out RECT r, int size);
+
+  // The caption buttons where Windows really draws them. DWM draws the buttons
+  // of a classic window (Notepad) wider than the old metrics that its
+  // WM_NCHITTEST answers with, and real clicks follow the drawn buttons: the
+  // hit-test centre of "minimize" lands on the edge of "maximize". The DWM
+  // caption-button bounds (window-relative) hold minimize, maximize and close
+  // side by side in equal parts. Returns "null" when the bounds are missing or
+  // implausible (apps that draw their own title bar report wrong bounds).
+  public static string DwmButton(long hwnd, int code) {
+    IntPtr h = new IntPtr(hwnd);
+    RECT w, b;
+    if (!GetWindowRect(h, out w)) return "null";
+    if (DwmGetWindowAttribute(h, 5 /* DWMWA_CAPTION_BUTTON_BOUNDS */, out b, Marshal.SizeOf(typeof(RECT))) != 0) return "null";
+    int bw = b.Right - b.Left, bh = b.Bottom - b.Top;
+    if (bw < 60 || bh < 12 || bh > 80 || b.Left < 0 || b.Right > w.Right - w.Left + 1) return "null";
+    int slot = code == 8 ? 0 : code == 9 ? 1 : 2;
+    int left = w.Left + b.Left + bw * slot / 3, right = w.Left + b.Left + bw * (slot + 1) / 3;
+    int top = w.Top + b.Top, bottom = w.Top + b.Bottom;
+    POINT p; p.X = (left + right) / 2; p.Y = (top + bottom) / 2;
+    bool covered = GetAncestor(WindowFromPoint(p), 2 /* GA_ROOT */) != h;
+    return "{\"x\":" + p.X + ",\"y\":" + p.Y + ",\"box\":[" + left + "," + top + "," + right + "," + bottom + "],\"bounds\":[" + b.Left + "," + b.Top + "," + b.Right + "," + b.Bottom + "],\"window\":[" + w.Left + "," + w.Top + "," + w.Right + "," + w.Bottom + "],\"covered\":" + (covered ? "true" : "false") + "}";
+  }
+
   // box: count, minX, minY, maxX, maxY
   static void Grow(int[] box, int x, int y) {
     box[0]++;
@@ -417,8 +441,12 @@ while ($true) {
         elseif ($which -eq 'max') { $code = 9; $pattern = '^(Maximi[sz]e|Restore)' }
         elseif ($which -eq 'close') { $code = 20; $pattern = '^Close' }
         else { throw "unknown caption button: $which" }
+        # Where the button is drawn first; WM_NCHITTEST answers with older, narrower
+        # metrics for classic windows (reported alongside, for comparison).
         $hit = [YmExtra]::HitTest([long]$parts[1], $code)
-        if ($hit -ne 'null') { $out = $hit.Substring(0, $hit.Length - 1) + ',"via":"WM_NCHITTEST"}' }
+        $dwm = [YmExtra]::DwmButton([long]$parts[1], $code)
+        if ($dwm -ne 'null') { $out = $dwm.Substring(0, $dwm.Length - 1) + ',"via":"DWM caption-button bounds","hitTest":' + $hit + '}' }
+        elseif ($hit -ne 'null') { $out = $hit.Substring(0, $hit.Length - 1) + ',"via":"WM_NCHITTEST"}' }
         else {
           $found = Find-UiaButton ([long]$parts[1]) $pattern
           if ($found) { $out = $found }
