@@ -47,6 +47,13 @@
           "filter": [
             "yourmac-helper.exe"
           ]
+        },
+        {
+          "from": "native/helper",
+          "to": "native",
+          "filter": [
+            "THIRD_PARTY_NOTICES.md"
+          ]
         }
       ]
     },

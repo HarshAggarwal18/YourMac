@@ -21,6 +21,8 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { APPS, appForExtension } from '../registry';
+import { openInfo } from '../../icons/custom/actions';
+import { fromEntry } from '../../icons/custom/subject';
 import { canAccept, dropInto } from '../../shell/dnd';
 import { newFolderIn, openEntry, revealInFinder, setDesktopPicture } from '../../shell/open';
 import { confirmEmptyTrash, editCommand, useAppMenus } from '../../system/menus';
@@ -225,6 +227,9 @@ export default function Finder({ windowId, props }: AppProps) {
     setSelected(new Set(made));
   };
   const getInfo = (e: FsEntry | null) => {
+    // Apps get the Get Info window, where their icon can be changed.
+    const subject = e && (e.app || e.external) ? fromEntry(e, sys().externalApps) : null;
+    if (subject) return openInfo(subject);
     const target = e ?? { name: displayName(path), path, kind: 'dir' as const, size: 0, mtime: 0 };
     void (async () => {
       let size = target.size;

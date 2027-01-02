@@ -114,5 +114,45 @@ if (config) {
       autostart: call('desktop:autostart'),
       onEvent: onDesktopEvent,
     },
+    // Your own app icons (electron/icons.cjs). initial() is synchronous so custom icons show from the first frame.
+    icons: {
+      initial: () => {
+        try {
+          return ipcRenderer.sendSync('icons:initial') || null;
+        } catch {
+          return null;
+        }
+      },
+      state: call('icons:state'),
+      importImage: call('icons:importImage'),
+      pickImage: call('icons:pickImage'),
+      fromClipboard: call('icons:fromClipboard'),
+      setOverride: call('icons:setOverride'),
+      setPackOrder: call('icons:setPackOrder'),
+      setPackEnabled: call('icons:setPackEnabled'),
+      reset: call('icons:reset'),
+      onChanged: (cb) => {
+        const listener = (_event, snap) => cb(snap);
+        ipcRenderer.on('icons:changed', listener);
+        return () => ipcRenderer.removeListener('icons:changed', listener);
+      },
+    },
+    // Icon and pointer packs (electron/packs.cjs, docs/packs.md). The main process opens the file dialog itself.
+    packs: {
+      list: call('packs:list'),
+      import: call('packs:import'),
+      remove: call('packs:remove'),
+      export: call('packs:export'),
+      onChanged: (cb) => {
+        const listener = () => cb();
+        ipcRenderer.on('packs:changed', listener);
+        return () => ipcRenderer.removeListener('packs:changed', listener);
+      },
+      onProgress: (cb) => {
+        const listener = (_event, p) => cb(p);
+        ipcRenderer.on('packs:progress', listener);
+        return () => ipcRenderer.removeListener('packs:progress', listener);
+      },
+    },
   });
 }

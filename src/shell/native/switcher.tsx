@@ -6,6 +6,7 @@
 import { create } from 'zustand';
 import { appFor } from '../../apps/registry';
 import { AppIcon, NativeAppIcon } from '../../icons/AppIcon';
+import { fromExtApp } from '../../icons/custom/subject';
 import { runningApps, sys, useSystem } from '../../system/store';
 import { activateApp, appKeyOf, externalApps, focusWindow, hideApp, iconOf, minimizeApp, quitApp, useExternal, useExternalApps, type ExtApp } from './external';
 
@@ -149,7 +150,7 @@ export function ShellSwitcher() {
                 void useSwitcher.getState().commit();
               }}
             >
-              {it.kind === 'internal' ? <AppIcon id={it.appId} size={size} /> : <NativeAppIcon src={iconOf(it.app)} size={size} />}
+              {it.kind === 'internal' ? <AppIcon id={it.appId} size={size} /> : <NativeAppIcon src={iconOf(it.app)} size={size} app={fromExtApp(it.app)} />}
               {i === index && <span className="sw-name">{name}</span>}
             </button>
           );

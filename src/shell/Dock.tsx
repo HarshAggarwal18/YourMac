@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { isInternalAppShown } from '../apps/availability';
 import { appFor } from '../apps/registry';
 import { AppIcon, FileIcon, FolderIcon, NativeAppIcon } from '../icons/AppIcon';
+import { iconMenuItems } from '../icons/custom/actions';
+import { builtinSubject, fromExtApp, fromExternal, type IconSubject } from '../icons/custom/subject';
 import { launchApp, useAppLaunch } from '../system/appLaunch';
 import { fs, onFsChange, paths, type FsEntry } from '../system/fs';
 import { isShellMode, isWindowsApp, native, type ExternalApp } from '../system/native';
@@ -76,6 +78,9 @@ function openWithTarget(it: DockItem): ExternalApp | undefined {
 }
 
 const notifyFailure = (title: string) => (err: Error) => sys().notify({ appId: 'finder', title, body: err.message });
+
+/** Menu items after a separator, or nothing. */
+const withSeparator = (items: MenuItem[]): MenuItem[] => (items.length ? [{ separator: true }, ...items] : []);
 
 /** Magnification falloff: a raised cosine over `range` pixels either side. */
 export function magnify(distance: number, range: number): number {
@@ -392,6 +397,7 @@ export function Dock() {
     const options: MenuItem[] = [
       ...(key ? [{ label: 'Keep in Dock', checked: !!pinnedKey, action: () => togglePin(key, !pinnedKey) }] : []),
       ...revealItem(programPathOf(app.shortcut, app.exe)),
+      ...withSeparator(iconMenuItems(fromExtApp(app))),
     ];
     if (options.length) items.push({ label: 'Options', submenu: options });
     items.push(
@@ -404,7 +410,7 @@ export function Dock() {
 
   /** A Windows app in the Dock that is not running (pinned, or still starting). */
   const installedMenu = (it: Extract<DockItem, { kind: 'external' }>): MenuItem[] => {
-    const reveal = revealItem(programPathOf(it.ext));
+    const reveal = [...revealItem(programPathOf(it.ext)), ...withSeparator(iconMenuItems(fromExternal(it.ext)))];
     if (it.temp) return [{ label: 'Options', submenu: [{ label: 'Keep in Dock', checked: false, action: () => togglePin(`ext:${it.ext.target}`, true) }, ...reveal] }];
     return [
       { label: 'Options', submenu: [{ label: 'Remove from Dock', action: () => togglePin(it.key, false) }, ...reveal] },
@@ -435,6 +441,7 @@ export function Dock() {
         },
         // Windows' Apps folder does not hold YourMac's own apps.
         ...(isWindowsApp ? [] : [{ label: 'Show in Finder', action: () => s.launch('finder', { path: '/Applications' }) }]),
+        ...withSeparator(iconMenuItems(builtinSubject(appId))),
       ],
     });
     if (isRunning) {
@@ -658,9 +665,9 @@ export function Dock() {
                 <div className="dock-label">{label}</div>
                 <div className={`dock-icon${bouncing ? ' bounce' : ''}${startingExt ? ' starting' : ''}`}>
                   {it.kind === 'app' && <AppIcon id={it.appId} size={256} className="dock-svg" />}
-                  {it.kind === 'external' && <NativeAppIcon src={it.ext.icon} size={256} />}
-                  {it.kind === 'extapp' && <NativeAppIcon src={iconOf(it.app)} size={256} />}
-                  {it.kind === 'extwin' && <ExtMiniWindow icon={iconOf(it.app)} title={label} shot={shots.byHwnd[it.hwnd]} />}
+                  {it.kind === 'external' && <NativeAppIcon src={it.ext.icon} size={256} app={fromExternal(it.ext)} />}
+                  {it.kind === 'extapp' && <NativeAppIcon src={iconOf(it.app)} size={256} app={fromExtApp(it.app)} />}
+                  {it.kind === 'extwin' && <ExtMiniWindow icon={iconOf(it.app)} app={fromExtApp(it.app)} title={label} shot={shots.byHwnd[it.hwnd]} />}
                   {it.kind === 'folder' && <AppIcon id="downloads" size={256} className="dock-svg" />}
                   {it.kind === 'trash' && <AppIcon id={trashFull ? 'trash-full' : 'trash'} size={256} className="dock-svg" />}
                   {it.kind === 'window' && <MiniWindow appId={it.appId} title={label} shot={shots.byWindow[it.windowId]} />}
@@ -681,13 +688,13 @@ export function Dock() {
  * minimized, with its app's icon as a badge, like a Mac. Windows minimized
  * outside YourMac have no picture and show their app's icon instead.
  */
-function ExtMiniWindow({ icon, title, shot }: { icon?: string; title: string; shot?: string }) {
-  if (!shot) return <NativeAppIcon src={icon} size={256} />;
+function ExtMiniWindow({ icon, app, title, shot }: { icon?: string; app?: IconSubject; title: string; shot?: string }) {
+  if (!shot) return <NativeAppIcon src={icon} size={256} app={app} />;
   return (
     <div className="mini-thumb" aria-label={title}>
       <img src={shot} alt="" draggable={false} />
       <div className="mini-badge">
-        <NativeAppIcon src={icon} size={22} />
+        <NativeAppIcon src={icon} size={22} app={app} />
       </div>
     </div>
   );

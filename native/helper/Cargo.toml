@@ -13,6 +13,8 @@ path = "src/main.rs"
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Draws YourMac's pointers (src/cursors). BSD-3-Clause: THIRD_PARTY_NOTICES.md ships with the helper.
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
 
 [target.'cfg(windows)'.dependencies]
 png = "0.18"
@@ -46,6 +48,14 @@ windows = { version = "0.101", features = [
   "Win32_UI_Shell_PropertiesSystem",
   "Win32_UI_WindowsAndMessaging",
   "Win32_Devices_Properties",
+  # Deep theme (src/win/deep_theme.rs): the Windhawk installer's signature,
+  # the admin-only folder's permissions, Windhawk's service.
+  "Win32_Security_Authorization",
+  "Win32_Security_Cryptography",
+  "Win32_Security_Cryptography_Catalog",
+  "Win32_Security_Cryptography_Sip",
+  "Win32_Security_WinTrust",
+  "Win32_System_Services",
 ] }
 
 [profile.release]

@@ -2,7 +2,9 @@ import { useId, useState, type ReactNode } from 'react';
 import { useAccentHex, useTheme } from '../shell/theme';
 import { useSettings } from '../system/settings';
 import { hexToHsl, mix, type IconStyle } from '../system/themes';
-import { fullIconPlacement, iconFitOf, parseIconMeta, placeContent, type IconBox, type IconFit } from './iconFit';
+import { useIconOverride } from './custom/store';
+import { builtinSubject, primaryKey, type IconSubject } from './custom/subject';
+import { fullIconPlacement, iconFitOf, parseIconMeta, placeContent, type IconBox, type IconFit, type IconMeta } from './iconFit';
 import { gear, LOGO_PATH, TILE } from './shapes';
 
 /**
@@ -452,7 +454,22 @@ function GlyphFilters({ pid, mono }: { pid: (s: string) => string; mono?: string
   );
 }
 
-export function AppIcon({ id, size = 64, className, look: lookOverride }: { id: string; size?: number; className?: string; look?: IconStyle }) {
+/**
+ * A YourMac app's icon: your own icon or an icon pack's when there is one
+ * (src/icons/custom), else the drawn artwork. `custom={false}` always draws
+ * the artwork (the look previews in Settings).
+ */
+export function AppIcon({ id, size = 64, className, look, custom }: { id: string; size?: number; className?: string; look?: IconStyle; custom?: boolean }) {
+  // The choice happens here, in a thin wrapper, so hooks below never change order.
+  const r = useIconOverride(custom === false ? null : builtinSubject(id));
+  const [bad, setBad] = useState<string | null>(null);
+  if (r && r.src !== bad) {
+    return <NativeIconBody src={r.src} meta={r.meta} custom follow={r.follow} size={size} className={className} onFail={() => setBad(r.src)} iconKey={`app:${id}`} />;
+  }
+  return <DrawnAppIcon id={id} size={size} className={className} look={look} />;
+}
+
+function DrawnAppIcon({ id, size = 64, className, look: lookOverride }: { id: string; size?: number; className?: string; look?: IconStyle }) {
   const uid = useId().replace(/:/g, '');
   const pid = (s: string) => `${uid}-${s}`;
   const def = ICONS[id] ?? ICONS.about;
@@ -567,21 +584,57 @@ const TILE_BOX = { x: 9, y: 8, width: 82, height: 82 };
  * legacy icon sits on a neutral tile. The Dark, Clear and Tinted looks apply
  * to all three. `data-fit` says which one was used.
  */
-export function NativeAppIcon({ src, size = 64 }: { src?: string; size?: number }) {
+export function NativeAppIcon({ src, size = 64, app, className }: { src?: string; size?: number; app?: IconSubject | null; className?: string }) {
+  // Your own icon or a pack's for this app, when there is one (src/icons/custom).
+  const r = useIconOverride(app ?? null);
+  const [bad, setBad] = useState<string | null>(null);
+  const iconKey = app ? primaryKey(app) : undefined;
+  if (r && r.src !== bad) {
+    return <NativeIconBody src={r.src} meta={r.meta} custom follow={r.follow} size={size} className={className} onFail={() => setBad(r.src)} iconKey={iconKey} />;
+  }
+  return <NativeIconBody src={src} size={size} className={className} iconKey={iconKey} />;
+}
+
+/**
+ * Draws an icon picture. `custom` pictures (yours, or from a pack) never get a
+ * plate: a picture with its own square plate fills the squircle, anything else
+ * stands on its own at full size, like a Mac app icon. They keep their colours
+ * under Clear and Tinted unless `follow` (Settings › Appearance › Icons).
+ */
+function NativeIconBody({
+  src,
+  size = 64,
+  meta: metaProp,
+  custom,
+  follow,
+  className,
+  onFail,
+  iconKey,
+}: {
+  src?: string;
+  size?: number;
+  meta?: IconMeta | null;
+  custom?: boolean;
+  follow?: boolean;
+  className?: string;
+  onFail?: () => void;
+  iconKey?: string;
+}) {
   // An icon Windows could not draw answers 404: show the plain placeholder instead.
   const [failed, setFailed] = useState<string | null>(null);
   const shown = src && src !== failed ? src : undefined;
   const uid = useId().replace(/:/g, '');
   const pid = (s: string) => `${uid}-${s}`;
   const look = useLook();
-  const meta = shown ? parseIconMeta(shown) : null;
-  const fit: IconFit = shown ? iconFitOf(meta) : 'plate';
+  const meta = metaProp ?? (shown ? parseIconMeta(shown) : null);
+  const fit: IconFit = !shown ? 'plate' : custom ? (meta?.opaqueCorners ? 'squircle' : meta?.content ? 'full' : 'plate') : iconFitOf(meta);
   const paint = lookPaint(look, ['#ffffff', '#e4e4e9']);
   // Without a tile of its own, a full-size icon is recoloured like AppIcon's tile-less glyphs.
   const bare = look.style === 'tinted' ? look.accent : look.style === 'clear' ? (look.mode === 'dark' ? '#f2f2f7' : '#3a3a3c') : undefined;
-  const mono = fit === 'full' ? bare : paint.mono;
+  const mono = custom && !follow ? undefined : fit === 'full' ? bare : paint.mono;
   const monoFilter = mono ? `url(#${pid('mono')})` : undefined;
-  const onError = () => setFailed(shown ?? null);
+  // A custom picture that is gone (its file deleted) falls back to the app's own icon.
+  const onError = () => (onFail ? onFail() : setFailed(shown ?? null));
   const tileGradient = (
     <linearGradient id={pid('g')} x2="0" y2="1">
       <stop offset="0" stopColor={paint.tile[0]} stopOpacity={paint.opacity[0]} />
@@ -626,7 +679,18 @@ export function NativeAppIcon({ src, size = 64 }: { src?: string; size?: number 
     );
   }
   return (
-    <svg width={size} height={size} viewBox="0 0 100 100" aria-hidden="true" style={{ display: 'block', overflow: 'visible' }} data-fit={fit} data-look={look.style}>
+    <svg
+      className={className}
+      width={size}
+      height={size}
+      viewBox="0 0 100 100"
+      aria-hidden="true"
+      style={{ display: 'block', overflow: 'visible' }}
+      data-fit={fit}
+      data-look={look.style}
+      data-custom-icon={custom ? 'true' : undefined}
+      data-icon-key={iconKey}
+    >
       <defs>
         {tileGradient}
         <clipPath id={pid('clip')}>

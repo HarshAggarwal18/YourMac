@@ -6,6 +6,8 @@
 //! --apps-open.
 
 mod apps;
+mod cursors;
+mod deep_theme;
 mod filter;
 mod genie;
 mod keys;
@@ -20,6 +22,12 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     #[cfg(windows)]
     {
+        // Deep theme (Windhawk): the elevated one-shot runner and its status.
+        match args.get(1).map(String::as_str) {
+            Some("--deep-theme") => std::process::exit(win::deep_theme::runner_cli(&args)),
+            Some("--deep-theme-status") => std::process::exit(win::deep_theme::status_cli()),
+            _ => {}
+        }
         std::process::exit(win::main(&args));
     }
     #[cfg(not(windows))]

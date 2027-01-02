@@ -17,6 +17,8 @@
 pub mod appbar;
 pub mod apps;
 pub mod chrome;
+pub mod cursors;
+pub mod deep_theme;
 pub mod genie;
 pub mod hook;
 pub mod overlay;
@@ -101,6 +103,8 @@ pub enum Job {
     // From the animation thread: a minimize counted as the helper's own did not
     // happen (the window was already minimized, or Windows refused).
     Unmark(i64),
+    // From the pointer worker and watcher (win/cursors.rs).
+    Cursors(cursors::Msg),
 }
 
 thread_local! {
@@ -241,6 +245,9 @@ impl Server {
             }
             Job::Unmark(hwnd) => {
                 self.self_minimized.remove(&hwnd);
+            }
+            Job::Cursors(m) => {
+                cursors::on_message(&mut self.state, &self.state_path, &mut self.watchdog, m)
             }
         }
     }
@@ -644,6 +651,8 @@ impl Server {
         }
         // Windows settings from tweaks.apply, where they are still what YourMac wrote.
         tweaks::restore_recorded(&mut self.state, None, true);
+        // Windows' own pointers, where they are still what YourMac wrote.
+        cursors::restore_recorded(&mut self.state, true);
         let _ = save(&self.state_path, &self.state);
     }
 
@@ -853,6 +862,15 @@ impl Server {
             }
             "tweaks.status" => tweaks::status(&self.state),
             "tweaks.restore" => tweaks::restore_command(&mut self.state, &self.state_path, a)?,
+            // Mac-style pointers (win/cursors.rs); apply, preview and
+            // validatePack answer from worker threads.
+            c if c.starts_with("cursors.") => {
+                return cursors::command(&mut self.state, &self.state_path, &mut self.watchdog, req)
+            }
+            // Deep theme (Windhawk, opt-in): answered from worker threads; the
+            // run itself is an elevated one-shot process (win/deep_theme.rs).
+            "deepTheme.status" => return deep_theme::status_command(req.id),
+            "deepTheme.run" => return deep_theme::run_command(req.id, a),
             "shell.restore" => {
                 self.restore_all(false);
                 json!({ "restored": true })

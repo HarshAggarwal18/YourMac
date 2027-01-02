@@ -24,6 +24,7 @@ const { createPathMap } = require('./paths.cjs');
 const { Helper, helperPath } = require('./helper.cjs');
 const { createDesktop } = require('./desktop.cjs');
 const { analyzeAlpha, iconQuery, metaFromHelper, validMeta } = require('./iconmeta.cjs');
+const { createIcons } = require('./icons.cjs');
 
 const IS_WIN = process.platform === 'win32';
 const DEV_URL = process.env.YOURMAC_DEV_URL || '';
@@ -1374,6 +1375,8 @@ function registerProtocols() {
   protocol.handle('yourmac-file', (request) => {
     const url = new URL(request.url);
     if (url.host === 'app-icon') return serveAppIcon(url, request);
+    // Custom icons and pack icons (electron/icons.cjs), before the generic file branch below.
+    if (url.host === 'custom-icon' || url.host === 'pack-icon') return icons ? icons.serve(url, request) : new Response('Not found', { status: 404 });
     const macPath = url.pathname.split('/').map(decodeURIComponent).join('/');
     let host;
     try {
@@ -1471,12 +1474,48 @@ function createWindow() {
   });
 }
 
+// ---------------------------------------------------------------- custom icons and packs
+//
+// Your own app icons and your own icon and pointer packs (electron/icons.cjs,
+// electron/packs.cjs, docs/packs.md).
+
+let shellHelper = null; // the shell-mode helper, once startDesktop has made it
+let icons = null;
+function startIcons() {
+  try {
+    icons = createIcons(iconsOptions());
+  } catch (err) {
+    // Without them every app keeps its own icon; nothing else depends on this.
+    console.error(`[icons] not started: ${(err && err.stack) || err}`);
+  }
+}
+function iconsOptions() {
+  return {
+    app,
+    handle,
+    ipcMain,
+    trustedSender,
+    dialog,
+    clipboard: require('electron').clipboard,
+    shell,
+    BrowserWindow,
+    session,
+    toRenderer,
+    toHost,
+    serveFile,
+    allowOrigin: () => (DEV_URL ? new URL(DEV_URL).origin : APP_ORIGIN),
+    // Windows test-loads a pointer pack's files through the helper while it runs; without it they stay unverified.
+    helperCall: (cmd, args, timeout) => (shellHelper && shellHelper.proc ? shellHelper.call(cmd, args, timeout) : null),
+    log: (m) => console.log(`[icons] ${m}`),
+  };
+}
+
 function startDesktop() {
   desktop = createDesktop({
     handle,
     appUrl: DEV_URL || `${APP_ORIGIN}/index.html`,
     preload: path.join(__dirname, 'preload.cjs'),
-    helper: HELPER_EXE ? new Helper(HELPER_EXE) : null,
+    helper: (shellHelper = HELPER_EXE ? new Helper(HELPER_EXE) : null),
     devTools: !app.isPackaged,
     log: (m) => console.log(`[desktop] ${m}`),
   });
@@ -1512,6 +1551,7 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(() => {
     Menu.setApplicationMenu(null);
     nativeTheme.themeSource = 'system';
+    startIcons();
     registerProtocols();
     setPermissions();
     if (MODE === 'shell') startDesktop();

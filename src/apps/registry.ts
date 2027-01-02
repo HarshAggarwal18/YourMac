@@ -170,6 +170,16 @@ export const APPS: AppDefinition[] = [
     single: true,
     hidden: true,
   },
+  // Get Info for an app, where its icon can be changed (src/icons/custom/actions.ts openInfo).
+  {
+    id: 'info',
+    name: 'Info',
+    load: () => import('./info'),
+    titleBar: 'standard',
+    size: { w: 320, h: 380 },
+    resizable: false,
+    hidden: true,
+  },
 ];
 
 export const APP_MAP: Record<string, AppDefinition> = Object.fromEntries(APPS.map((a) => [a.id, a]));

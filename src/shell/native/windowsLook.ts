@@ -18,6 +18,8 @@ import { native } from '../../system/native';
 import { useSettings } from '../../system/settings';
 import { sys } from '../../system/store';
 import { chromeConfig, desiredTweaks, settingOfTweak, tweakChanges, TWEAK_NAMES, type TweakName, type TweakValues } from '../../system/windowsLook';
+import { trafficLightsAllowed } from '../../system/deepTheme';
+import { refreshDeepTheme, useDeepTheme } from './deepTheme';
 
 type LookSetting = NonNullable<ReturnType<typeof settingOfTweak>>;
 
@@ -93,6 +95,8 @@ export function startWindowsLook(): () => void {
   const sendChrome = (force = false) => {
     if (!live) return;
     const cfg = chromeConfig(useSettings.getState(), resolvedAppearance());
+    // C1: the person's own Windhawk caption-buttons customizer draws the buttons.
+    if (!trafficLightsAllowed(useDeepTheme.getState().status)) cfg.trafficLights = false;
     const sig = JSON.stringify(cfg);
     if (!force && sig === chromeSent) return;
     chromeSent = sig;
@@ -227,6 +231,12 @@ export function startWindowsLook(): () => void {
         soon();
     }),
   );
+  offs.push(
+    useDeepTheme.subscribe((d, p) => {
+      if (trafficLightsAllowed(d.status) !== trafficLightsAllowed(p.status)) soon();
+    }),
+  );
+  void refreshDeepTheme();
   // In Auto, the border colour follows Windows' own light/dark.
   const media = darkQuery();
   media.addEventListener('change', soon);

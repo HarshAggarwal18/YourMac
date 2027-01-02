@@ -5,6 +5,7 @@
 //! It starts the helper as a child process and talks to it exactly the way
 //! Electron does, over stdin/stdout, so the protocol is tested end to end.
 
+mod cursor_checks;
 mod tweak_checks;
 mod window_buttons;
 
@@ -765,6 +766,7 @@ pub fn run() -> i32 {
 
     genie_exit_checks(&mut r, &primary, min_animate_before);
     tweak_checks::run(&mut r);
+    cursor_checks::run(&mut r);
 
     // Leave the machine as we found it, whatever happened above.
     let _ = super::watchdog::restore_record(crate::state::load(&super::watchdog::path()));

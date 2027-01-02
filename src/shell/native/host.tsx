@@ -21,6 +21,7 @@ import { forgetDocument, openNativeWindow } from './open';
 import { DesktopSurface, DockSurface, dockWindowBounds, MENUBAR_HEIGHT, MenubarSurface, OverlaySurface } from './surfaces';
 import { startWindowManager } from './windows';
 import { startWindowsLook } from './windowsLook';
+import { startPointer } from './pointer';
 import { installKeyboard } from '../../system/keyboard';
 import { startNativeIntegration } from '../../system/integration';
 
@@ -174,6 +175,7 @@ async function start(): Promise<() => void> {
     offs.push(startHotkeys());
     offs.push(startTaskbar());
     offs.push(startWindowsLook());
+    offs.push(startPointer());
   }
   return () => {
     offs.forEach((f) => f());

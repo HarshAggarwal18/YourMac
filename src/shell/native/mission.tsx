@@ -6,6 +6,7 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { appFor } from '../../apps/registry';
 import { AppIcon, NativeAppIcon } from '../../icons/AppIcon';
+import { fromExtApp } from '../../icons/custom/subject';
 import { spreadLayout } from '../../system/geometry';
 import { native } from '../../system/native';
 import { activeAppId, sys, useSystem } from '../../system/store';
@@ -16,7 +17,7 @@ import { usePresence } from '../usePresence';
 import { useScreen } from '../useScreen';
 import { useWallpaperBackground } from '../useWallpaper';
 import { displayOfRect } from './displays';
-import { appKeyOf, externalApps, focusWindow, iconOf, useExternal, useExternalApps } from './external';
+import { appKeyOf, externalApps, focusWindow, iconOf, useExternal, useExternalApps, type ExtApp } from './external';
 
 const desktop = () => native!.desktop!;
 const BAR_H = 140;
@@ -31,6 +32,8 @@ interface Card {
   hwnd?: number;
   appId?: string;
   icon?: string;
+  /** The Windows app it belongs to, for its custom icon. */
+  ext?: ExtApp;
 }
 
 export function ShellMission() {
@@ -82,7 +85,7 @@ function Mission({ closing, expose }: { closing: boolean; expose: boolean }) {
         if (w.minimized || !w.bounds) continue;
         const r = { x: w.bounds.x, y: w.bounds.y, w: w.bounds.width, h: w.bounds.height };
         if (!onThis(r)) continue;
-        list.push({ key: `ext:${w.hwnd}`, title: w.title || app.name, from: local(r), hwnd: w.hwnd, icon: iconOf(app) });
+        list.push({ key: `ext:${w.hwnd}`, title: w.title || app.name, from: local(r), hwnd: w.hwnd, icon: iconOf(app), ext: app });
       }
     }
     return list;
@@ -199,7 +202,7 @@ function Mission({ closing, expose }: { closing: boolean; expose: boolean }) {
             onClick={() => pick(c)}
           >
             {shot ? <img src={shot} alt="" draggable={false} /> : <div className="shell-mc-blank" />}
-            <div className="shell-mc-icon">{c.appId ? <AppIcon id={c.appId} size={48} /> : <NativeAppIcon src={c.icon} size={48} />}</div>
+            <div className="shell-mc-icon">{c.appId ? <AppIcon id={c.appId} size={48} /> : <NativeAppIcon src={c.icon} size={48} app={c.ext && fromExtApp(c.ext)} />}</div>
             {hover === c.key && spread && (
               <div className="mc-label shell-mc-title">
                 <span>{c.title}</span>

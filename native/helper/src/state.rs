@@ -35,6 +35,16 @@ pub struct ShellState {
     /// (tweaks.status keptByPerson), so YourMac does not write the person's
     /// choice over again. Cleared when tweaks.apply names the tweak.
     pub tweaks_kept: Vec<String>,
+    /// The Windows pointer scheme from cursors.apply (cursors/scheme.rs): every
+    /// value under HKCU\Control Panel\Cursors from before YourMac's first
+    /// change, what YourMac wrote, and Windows' own pointer shadow. Put back on
+    /// every exit path where Windows still has what YourMac wrote.
+    pub cursors: Option<crate::cursors::scheme::CursorRecord>,
+    /// A restore left pointers the person had changed since YourMac wrote
+    /// them. Nothing to undo (not part of is_dirty): a restarted helper
+    /// reports it (cursors.status keptByPerson) so YourMac does not write over
+    /// their choice. Cleared by cursors.apply.
+    pub cursors_kept: bool,
 }
 
 impl ShellState {
@@ -43,6 +53,7 @@ impl ShellState {
             || !self.appbars.is_empty()
             || self.minimize_animation_original.is_some()
             || !self.tweaks.is_empty()
+            || self.cursors.is_some()
     }
 }
 

@@ -88,9 +88,10 @@ describe('what to send', () => {
 
 describe('stored settings from before the Windows apps settings', () => {
   it('keeps what was stored and asks for the one-time note', () => {
-    expect(SETTINGS_VERSION).toBe(2);
+    expect(SETTINGS_VERSION).toBe(3);
     const old = { wallpaper: 'dunes', appearance: 'dark', hideTaskbar: false };
-    expect(migrateSettings(old, 1)).toEqual({ ...old, windowsLookNotice: true, appearanceChosen: true });
+    // pointerNotice: the later 2 -> 3 step (the pointer), tested in pointer.test.ts.
+    expect(migrateSettings(old, 1)).toEqual({ ...old, windowsLookNotice: true, appearanceChosen: true, pointerNotice: true });
     expect(migrateSettings(old, 0).windowsLookNotice).toBe(true);
   });
   it('counts only an Appearance other than the old default as chosen', () => {
@@ -99,8 +100,8 @@ describe('stored settings from before the Windows apps settings', () => {
     expect(migrateSettings({}, 1).appearanceChosen).toBe(false);
   });
   it('leaves current settings alone and survives junk', () => {
-    expect(migrateSettings({ wallpaper: 'dunes' }, 2)).toEqual({ wallpaper: 'dunes' });
-    expect(migrateSettings(null, 1)).toEqual({ windowsLookNotice: true, appearanceChosen: false });
-    expect(migrateSettings('x', 1)).toEqual({ windowsLookNotice: true, appearanceChosen: false });
+    expect(migrateSettings({ wallpaper: 'dunes' }, SETTINGS_VERSION)).toEqual({ wallpaper: 'dunes' });
+    expect(migrateSettings(null, 1)).toEqual({ windowsLookNotice: true, appearanceChosen: false, pointerNotice: true });
+    expect(migrateSettings('x', 1)).toEqual({ windowsLookNotice: true, appearanceChosen: false, pointerNotice: true });
   });
 });

@@ -18,6 +18,8 @@
  */
 const { BrowserWindow, screen, desktopCapturer, app, shell } = require('electron');
 const { LOOK_COMMANDS, lookArgs } = require('./chrome-args.cjs');
+const { DEEP_THEME_COMMANDS, createDeepTheme } = require('./deep-theme.cjs');
+const { POINTER_COMMANDS, POINTER_TIMEOUTS, pointerArgs } = require('./pointer-args.cjs');
 
 const MENUBAR_H = 24;
 const WM_NCLBUTTONDBLCLK = 0x00a3;
@@ -686,15 +688,24 @@ function createDesktop({ handle, appUrl, preload, helper, devTools, log }) {
     // The look of real apps' windows and per-user Windows settings (src/shell/native/windowsLook.ts).
     // The helper records every original first and puts it back on every way out.
     ...LOOK_COMMANDS,
+    // Deep theme (Windhawk, opt-in; electron/deep-theme.cjs): download, then one elevated run.
+    ...DEEP_THEME_COMMANDS,
+    // YourMac's Mac-style pointers (src/shell/native/pointer.ts); recorded and undone like the tweaks.
+    ...POINTER_COMMANDS,
   ]);
+  const POINTER = new Set(POINTER_COMMANDS);
   const LOOK = new Set(LOOK_COMMANDS);
+  const DEEP = new Set(DEEP_THEME_COMMANDS);
+  const deepTheme = createDeepTheme({ call: (cmd, a, timeout) => helper.call(cmd, a, timeout), emit, log });
   // Creating the traffic-light overlays walks every top-level window.
   const SLOW = new Set(['window.snapshot', 'processes.list', 'chrome.configure']);
   handle('desktop:helper', async (_e, cmd, args) => {
     if (!EXTERNAL.has(cmd)) throw new Error(`not allowed: ${cmd}`);
     if (!helperOk) throw new Error('The Windows helper is not running.');
+    if (DEEP.has(cmd)) return deepTheme(cmd, args);
     // Checked before anything else touches them: only known keys and values pass.
     if (LOOK.has(cmd)) args = lookArgs(cmd, args);
+    if (POINTER.has(cmd)) return helper.call(cmd, pointerArgs(cmd, args), POINTER_TIMEOUTS[cmd]);
     args = args && typeof args === 'object' ? args : {};
     // Dock tile rects arrive in DIPs: the helper wants physical pixels.
     if (cmd === 'genie.configure') args = genieArgs(args);

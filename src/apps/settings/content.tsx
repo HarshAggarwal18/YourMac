@@ -2,6 +2,7 @@ import { del } from 'idb-keyval';
 import { Moon, Sun, SunDim, Volume1, Volume2, VolumeX } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AppIcon } from '../../icons/AppIcon';
+import { resetIcons } from '../../icons/custom/backend';
 import { Avatar } from '../../shell/Screens';
 import { useTheme, useWallpaperColor } from '../../shell/theme';
 import { fs, formatSize, type Volume } from '../../system/fs';
@@ -18,6 +19,8 @@ import { WALLPAPERS, saveCustomWallpaper } from '../../system/wallpapers';
 import { APPS } from '../registry';
 import { GLOBAL_SHORTCUTS, RESERVED_BY_WINDOWS } from '../../shell/native/keymap';
 import { useWindowsLook } from '../../shell/native/windowsLook';
+import { IconsSection } from './icons';
+import { DeepThemeGroup } from './DeepThemePane';
 import { Group, Row, Select, Slider, Toggle } from './ui';
 
 const s = () => useSettings.getState();
@@ -179,6 +182,7 @@ function GeneralPane() {
             if (all) {
               await del('yourmac.fs').catch(() => undefined);
               await del('yourmac.wallpaper.custom').catch(() => undefined);
+              await resetIcons(false).catch(() => undefined);
               Object.keys(localStorage)
                 .filter((k) => k.startsWith('yourmac.'))
                 .forEach((k) => localStorage.removeItem(k));
@@ -335,14 +339,17 @@ function AppearancePane() {
           {looks.map(([l, label]) => (
             <button key={l} role="radio" aria-checked={iconStyle === l} className={`st-look${iconStyle === l ? ' on' : ''}`} onClick={() => s().set({ iconStyle: l })}>
               <span className="st-look-thumb">
-                <AppIcon id="finder" size={40} look={l} />
-                <AppIcon id="notes" size={40} look={l} />
+                <AppIcon id="finder" size={40} look={l} custom={false} />
+                <AppIcon id="notes" size={40} look={l} custom={false} />
               </span>
               <span>{label}</span>
             </button>
           ))}
         </div>
       </Group>
+
+      <IconsSection />
+      <DeepThemeGroup />
     </>
   );
 }

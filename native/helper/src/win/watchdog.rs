@@ -8,7 +8,7 @@
 //! of YourMac: ending YourMac's process tree in Task Manager does not take the
 //! watchdog with it.
 
-use super::{appbar, genie, taskbar, tweaks, util};
+use super::{appbar, cursors, genie, taskbar, tweaks, util};
 use crate::state::{load, save, state_path, ShellState};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -181,10 +181,13 @@ pub fn restore_record(s: ShellState) -> ShellState {
     // Windows settings, only where they are still what YourMac wrote. Ones
     // Windows refuses stay recorded for the next attempt.
     tweaks::restore_recorded(&mut s, None, false);
+    // Windows' own pointers, where they are still what YourMac wrote.
+    cursors::restore_recorded(&mut s, false);
     let _ = save(&p, &s);
     drop(lock);
     // Then let the light/dark broadcast finish before this process ends.
     tweaks::flush_for_exit();
+    cursors::flush_for_exit();
     s
 }
 

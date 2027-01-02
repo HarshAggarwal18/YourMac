@@ -4,6 +4,7 @@
  * feature falls back to a browser implementation.
  */
 import type { FsEntry, SpecialDirs, Volume } from './fs/types';
+import type { IconsBridge, PacksBridge } from '../icons/custom/types';
 
 export interface ExternalApp {
   name: string;
@@ -133,6 +134,10 @@ export interface NativeBridge {
   /** Whether the person has already seen the shell-mode explanation. */
   shellSeen?: boolean;
   desktop?: DesktopBridge;
+  /** Your own app icons (electron/icons.cjs). */
+  icons?: IconsBridge;
+  /** Icon and pointer packs (electron/packs.cjs, docs/packs.md). */
+  packs?: PacksBridge;
   fs: {
     dirs(): Promise<SpecialDirs>;
     list(path: string): Promise<FsEntry[]>;

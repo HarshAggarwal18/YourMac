@@ -84,4 +84,4 @@ function iconQuery(m) {
   return `s=${m.w}x${m.h}&box=${box}&oc=${m.opaqueCorners ? 1 : 0}`;
 }
 
-module.exports = { analyzeAlpha, validMeta, metaFromHelper, iconQuery, ALPHA_VISIBLE, CORNER_OPAQUE };
+module.exports = { analyzeAlpha, validMeta, metaFromHelper, iconQuery, ALPHA_VISIBLE, CORNER, CORNER_OPAQUE };

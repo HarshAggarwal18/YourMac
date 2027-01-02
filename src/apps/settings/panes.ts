@@ -35,7 +35,7 @@ export const PANES: PaneDef[] = [
   { id: 'sound', title: 'Sound', icon: Volume2, color: '#ff2d55', keywords: ['volume', 'audio'], group: 1 },
   { id: 'focus', title: 'Focus', icon: Moon, color: '#5e5ce6', keywords: ['do not disturb', 'dnd'], group: 1 },
   { id: 'general', title: 'General', icon: Settings, color: '#8e8e93', keywords: ['about', 'storage', 'version', 'reset'], group: 2 },
-  { id: 'appearance', title: 'Appearance', icon: Palette, color: '#1c1c1e', keywords: ['dark mode', 'light mode', 'accent', 'theme', 'color', 'colour', 'tint', 'icon style', 'clear', 'tinted'], group: 2 },
+  { id: 'appearance', title: 'Appearance', icon: Palette, color: '#1c1c1e', keywords: ['dark mode', 'light mode', 'accent', 'theme', 'color', 'colour', 'tint', 'icon style', 'clear', 'tinted', 'icons', 'custom icon', 'icon pack', 'pointer pack', 'deep theme', 'windhawk', 'file explorer'], group: 2 },
   { id: 'accessibility', title: 'Accessibility', icon: Accessibility, color: '#0a84ff', keywords: ['reduce motion', 'transparency', 'contrast'], group: 2 },
   { id: 'controlcenter', title: 'Control Center', icon: SlidersHorizontal, color: '#8e8e93', keywords: ['menu bar', 'clock', 'battery percentage'], group: 2 },
   { id: 'desktop', title: 'Desktop & Dock', icon: PanelBottom, color: '#1c1c1e', keywords: ['dock', 'magnification', 'minimize', 'hot corners', 'windows', 'tiling', 'window buttons', 'traffic lights', 'corners', 'borders', 'snap', 'shake', 'windows dark mode', 'taskbar'], group: 2 },

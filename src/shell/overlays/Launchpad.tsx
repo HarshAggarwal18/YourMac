@@ -2,11 +2,13 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { isInternalAppShown } from '../../apps/availability';
 import { APPS } from '../../apps/registry';
 import { AppIcon, NativeAppIcon } from '../../icons/AppIcon';
+import { iconMenuItems } from '../../icons/custom/actions';
+import { builtinSubject, fromExternal, type IconSubject } from '../../icons/custom/subject';
 import { launchApp } from '../../system/appLaunch';
 import { recordLaunch } from '../../system/frecency';
 import { compareNames, rankApps } from '../../system/search';
 import { sys, useSystem } from '../../system/store';
-import { useSurfaceWindow } from '../../system/surface';
+import { toScreen, useSurfaceWindow, winOf } from '../../system/surface';
 import { usePresence } from '../usePresence';
 import { useScreen } from '../useScreen';
 import { useBlurredWallpaper } from '../useWallpaper';
@@ -17,6 +19,8 @@ interface Tile {
   name: string;
   keywords?: string[];
   icon: React.ReactNode;
+  /** Which app it is, for Get Info and Change Icon… */
+  subject: IconSubject;
   open: () => void;
 }
 
@@ -46,12 +50,14 @@ function LaunchpadView({ closing }: { closing: boolean }) {
       name: a.name,
       keywords: a.keywords,
       icon: <AppIcon id={a.id} size={256} />,
+      subject: builtinSubject(a.id),
       open: () => sys().launch(a.id),
     }));
     const ext = externalApps.map<Tile>((a) => ({
       key: `ext:${a.target}`,
       name: a.name,
-      icon: <NativeAppIcon src={a.icon} size={256} />,
+      icon: <NativeAppIcon src={a.icon} size={256} app={fromExternal(a)} />,
+      subject: fromExternal(a),
       // Its Dock tile bounces until the app's first window appears.
       open: () => void launchApp(a.target).catch((err: Error) => sys().notify({ appId: 'finder', title: `“${a.name}” couldn’t be opened`, body: err.message })),
     }));
@@ -127,6 +133,13 @@ function LaunchpadView({ closing }: { closing: boolean }) {
                 className="lp-tile"
                 style={{ animationDelay: `${Math.min(i, 20) * 6}ms` }}
                 onClick={() => launch(t)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const p = toScreen(winOf(e.currentTarget), e.clientX, e.clientY);
+                  const more = iconMenuItems(t.subject);
+                  sys().openContextMenu(p.x, p.y, [{ label: 'Open', action: () => launch(t) }, ...(more.length ? [{ separator: true as const }, ...more] : [])]);
+                }}
               >
                 <div className="lp-icon" style={{ width: iconSize, height: iconSize }}>
                   {t.icon}

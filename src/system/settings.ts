@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { IconStyle, ThemeId } from './themes';
+import type { PointerChoice } from './pointer';
 
 export type Appearance = 'light' | 'dark' | 'auto';
 export type DockPosition = 'bottom' | 'left' | 'right';
@@ -67,6 +68,8 @@ export interface SettingsState {
   /** Colour of the Custom theme. */
   themeColor: string;
   iconStyle: IconStyle;
+  /** Your own icons and pack icons take the Dark, Clear and Tinted looks too (off: shown as they are). */
+  customIconsFollowLook: boolean;
   increaseContrast: boolean;
   wallpaper: string;
   dockSize: number;
@@ -101,6 +104,16 @@ export interface SettingsState {
    * them, because the shell-mode consent screen they agreed to did not list them.
    */
   windowsLookNotice: boolean;
+  /**
+   * Shell mode: the mouse pointer (src/system/pointer.ts): Windows' own, YourMac's
+   * Mac-style pointer in Graphite or Snow, or an imported pointer pack. Windows'
+   * own pointers come back when YourMac quits.
+   */
+  pointer: PointerChoice;
+  /** YourMac's pointers get a soft shadow (Windows' own pointer shadow is turned off meanwhile so there is only one). */
+  pointerShadow: boolean;
+  /** Like windowsLookNotice, for the pointer: set for people who turned on shell mode before it existed (see migrateSettings). */
+  pointerNotice: boolean;
   titlebarDoubleClick: 'zoom' | 'minimize' | 'none';
   clock24h: boolean;
   showSeconds: boolean;
@@ -144,6 +157,7 @@ export const defaultSettings: Data = {
   themeStrength: 50,
   themeColor: '#5b8def',
   iconStyle: 'default',
+  customIconsFollowLook: false,
   increaseContrast: false,
   wallpaper: 'headlands',
   dockSize: 54,
@@ -163,6 +177,9 @@ export const defaultSettings: Data = {
   matchWindowsAppearance: true,
   windowsSnapTweaks: true,
   windowsLookNotice: false,
+  pointer: 'graphite',
+  pointerShadow: true,
+  pointerNotice: false,
   titlebarDoubleClick: 'zoom',
   clock24h: false,
   showSeconds: false,
@@ -189,7 +206,7 @@ export const defaultSettings: Data = {
 };
 
 /** The version of the stored settings; migrateSettings brings older ones up to it. */
-export const SETTINGS_VERSION = 2;
+export const SETTINGS_VERSION = 3;
 
 /**
  * Brings stored settings from an older version up to date. Keys that did not
@@ -202,6 +219,10 @@ export const SETTINGS_VERSION = 2;
  * them off and offer them once (src/shell/native/windowsLook.ts). An
  * Appearance other than the old default Light was picked by the person
  * (appearanceChosen); a stored Light cannot be told from the default.
+ *
+ * 2 -> 3: the Mac-style pointer. Same reason: pointerNotice makes shell mode
+ * keep Windows' own pointers for them and offer YourMac's once
+ * (src/shell/native/pointer.ts).
  */
 export function migrateSettings(persisted: unknown, version: number): Partial<Data> {
   const state: Partial<Data> = persisted && typeof persisted === 'object' ? { ...(persisted as Partial<Data>) } : {};
@@ -209,6 +230,7 @@ export function migrateSettings(persisted: unknown, version: number): Partial<Da
     state.windowsLookNotice = true;
     if (state.appearanceChosen === undefined) state.appearanceChosen = state.appearance === 'dark' || state.appearance === 'auto';
   }
+  if (version < 3) state.pointerNotice = true;
   return state;
 }
 

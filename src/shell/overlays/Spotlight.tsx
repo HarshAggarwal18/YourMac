@@ -3,6 +3,7 @@ import { isInternalAppShown } from '../../apps/availability';
 import { APPS } from '../../apps/registry';
 import { PANES } from '../../apps/settings/panes';
 import { AppIcon, NativeAppIcon } from '../../icons/AppIcon';
+import { fromExternal } from '../../icons/custom/subject';
 import { launchApp } from '../../system/appLaunch';
 import { convert, evaluate, formatNumber, looksLikeMath } from '../../system/calc';
 import { formatSize, fs, kindOf, paths, TEXT_EXT, type FsEntry } from '../../system/fs';
@@ -203,12 +204,12 @@ function SpotlightPanel({ closing }: { closing: boolean }) {
           id: item.key,
           group: 'Applications',
           title: a.name,
-          icon: <NativeAppIcon src={a.icon} size={22} />,
+          icon: <NativeAppIcon src={a.icon} size={22} app={fromExternal(a)} />,
           score: sc,
           run: opened(() => void launchApp(a.target).catch((err: Error) => sys().notify({ appId: 'finder', title: `“${a.name}” couldn’t be opened`, body: err.message }))),
           preview: (
             <div className="sp-preview-item">
-              <NativeAppIcon src={a.icon} size={128} />
+              <NativeAppIcon src={a.icon} size={128} app={fromExternal(a)} />
               <div className="sp-preview-name">{a.name}</div>
               <div className="muted">{windowsKind(a)}</div>
             </div>

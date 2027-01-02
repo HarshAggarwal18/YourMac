@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppIcon, FileIcon, FolderIcon, NativeAppIcon } from '../icons/AppIcon';
+import { iconMenuItems } from '../icons/custom/actions';
+import { fromEntry } from '../icons/custom/subject';
 import { fs, IMAGE_EXT, onFsChange, paths, type FsEntry } from '../system/fs';
 import { useSettings } from '../system/settings';
 import { isEditable, matches } from '../system/shortcuts';
@@ -17,7 +19,7 @@ const CELL_H = 100;
 
 export function entryIcon(e: FsEntry, size: number) {
   if (e.app) return <AppIcon id={e.app} size={size} />;
-  if (e.external) return <NativeAppIcon src={e.icon} size={size} />;
+  if (e.external) return <NativeAppIcon src={e.icon} size={size} app={fromEntry(e, useSystem.getState().externalApps)} />;
   if (e.kind === 'dir') return <FolderIcon size={size} symbol={folderSymbol(e.path)} />;
   return <FileIcon size={size} ext={paths.extname(e.name)} />;
 }
@@ -190,6 +192,11 @@ export function DesktopIcons() {
       { label: 'Quick Look', action: () => sys().setQuickLook({ paths: [e.path], index: 0 }) },
       { separator: true },
       { label: 'Show in Finder', action: () => sys().openWindow('finder', { path: fs.dirs.desktop, select: e.path }) },
+      // Apps and shortcuts to apps: Get Info, Change Icon… (src/icons/custom).
+      ...(() => {
+        const items = many ? [] : iconMenuItems(fromEntry(e, useSystem.getState().externalApps));
+        return items.length ? [{ separator: true as const }, ...items] : [];
+      })(),
     ];
   };
 

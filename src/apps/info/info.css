@@ -1,0 +1,85 @@
+.info-panel {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px 18px 14px;
+  background: var(--window-bg);
+  color: var(--text);
+  user-select: none;
+  font-size: 12px;
+  overflow: auto;
+}
+.info-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.info-well {
+  flex: none;
+  width: 80px;
+  height: 80px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 14px;
+  background: transparent;
+  padding: 0;
+  cursor: default;
+  outline: none;
+  transition: background 0.12s ease, box-shadow 0.12s ease;
+}
+/* Selected like a Finder icon: a soft rounded highlight, as on a Mac. */
+.info-well.selected {
+  background: color-mix(in srgb, var(--text) 12%, transparent);
+}
+.info-well:focus-visible,
+.info-well.over {
+  box-shadow: 0 0 0 3px var(--accent);
+}
+.info-well.over {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.info-title {
+  min-width: 0;
+}
+.info-name {
+  font-size: 15px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.info-kind {
+  color: var(--text-2);
+  margin-top: 2px;
+}
+.info-rows {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 8px;
+  margin: 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--separator);
+}
+.info-rows dt {
+  color: var(--text-2);
+  text-align: right;
+}
+.info-rows dd {
+  margin: 0;
+  word-break: break-all;
+}
+.info-select {
+  user-select: text;
+}
+.info-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.info-note {
+  margin: 0;
+  color: var(--text-2);
+  line-height: 1.4;
+}
