@@ -17,6 +17,7 @@ import { accentHex, THEMES, themeSwatch, type IconStyle, type ThemeDef } from '.
 import { WALLPAPERS, saveCustomWallpaper } from '../../system/wallpapers';
 import { APPS } from '../registry';
 import { GLOBAL_SHORTCUTS, RESERVED_BY_WINDOWS } from '../../shell/native/keymap';
+import { useWindowsLook } from '../../shell/native/windowsLook';
 import { Group, Row, Select, Slider, Toggle } from './ui';
 
 const s = () => useSettings.getState();
@@ -266,7 +267,7 @@ function AppearancePane() {
         <Row label="Appearance">
           <div className="st-modes">
             {modes.map(([m, label]) => (
-              <button key={m} className={`st-mode${appearance === m ? ' on' : ''}`} onClick={() => s().set({ appearance: m })}>
+              <button key={m} className={`st-mode${appearance === m ? ' on' : ''}`} onClick={() => s().set({ appearance: m, appearanceChosen: true })}>
                 <span className={`st-mode-thumb mode-${m}`}>
                   <span className="mt-bar" />
                   <span className="mt-win" />
@@ -471,6 +472,69 @@ function WindowsDesktopGroup() {
 }
 
 /**
+ * Shell mode: how other apps' windows look, and the Windows settings that go
+ * with it (src/shell/native/windowsLook.ts). The helper records every original
+ * first and undoes it all when YourMac quits.
+ */
+function WindowsAppsGroup() {
+  const buttons = useSettings((x) => x.windowButtons);
+  const borders = useSettings((x) => x.windowBorders);
+  const match = useSettings((x) => x.matchWindowsAppearance);
+  const snap = useSettings((x) => x.windowsSnapTweaks);
+  const appearance = useSettings((x) => x.appearance);
+  const appearanceChosen = useSettings((x) => x.appearanceChosen);
+  const needsSignIn = useWindowsLook((x) => x.needsSignIn);
+  if (!native?.desktop || !native.shellAvailable) return null;
+  const shell = isShellMode;
+  // Explorer may read these values only when it starts (not verified), and YourMac
+  // never restarts it and puts your values back when you sign out.
+  const signIn = (k: (typeof needsSignIn)[number]) =>
+    shell && needsSignIn.includes(k) ? ' Windows may pick up part of this only when File Explorer restarts, so it may not show while YourMac runs.' : '';
+  return (
+    <Group
+      title="Windows apps"
+      footer={
+        <>
+          {shell ? '' : 'These apply while YourMac is your desktop. '}Apps running as administrator, Store apps and full-screen windows keep their own
+          buttons. Nothing is installed into Windows.
+        </>
+      }
+    >
+      <Row
+        label="Mac-style window buttons on Windows apps"
+        sub="Red, yellow and green buttons over each app’s own close, minimize and maximize buttons. They go away when YourMac quits."
+      >
+        <Toggle value={buttons} onChange={(v) => s().set({ windowButtons: v })} label="Mac-style window buttons on Windows apps" />
+      </Row>
+      <Row
+        label="Mac-style window corners and borders"
+        sub={`Rounded corners and a thin border that follows Light or Dark, with no accent colour on title bars. Undone when YourMac quits.${signIn('windowBorders')}`}
+      >
+        <Toggle value={borders} onChange={(v) => s().set({ windowBorders: v })} label="Mac-style window corners and borders" />
+      </Row>
+      <Row
+        label="Match Windows light/dark mode to YourMac"
+        sub={
+          appearance === 'auto'
+            ? 'Appearance is Auto, so YourMac follows Windows and changes nothing. Choose Light or Dark to have Windows apps follow YourMac.'
+            : !appearanceChosen
+              ? 'Windows’ own light/dark stays as it is until you choose Light or Dark in Appearance; then Chrome, Edge, File Explorer and other apps switch with YourMac. Undone when YourMac quits.'
+              : `Chrome, Edge, File Explorer and other apps switch with YourMac’s Appearance. Your own Windows setting comes back when YourMac quits.${signIn('matchWindowsAppearance')}`
+        }
+      >
+        <Toggle value={match} onChange={(v) => s().set({ matchWindowsAppearance: v })} label="Match Windows light/dark mode to YourMac" />
+      </Row>
+      <Row
+        label="Turn off Windows Snap pop-up and Shake"
+        sub={`No Snap layouts pop-up on the maximize button, no snap bar while dragging and no Shake to minimize. Undone when YourMac quits.${signIn('windowsSnapTweaks')}`}
+      >
+        <Toggle value={snap} onChange={(v) => s().set({ windowsSnapTweaks: v })} label="Turn off Windows Snap pop-up and Shake" />
+      </Row>
+    </Group>
+  );
+}
+
+/**
  * What the minimize settings say about Windows apps: in shell mode they get the
  * same Genie or Scale effect (the helper plays it, Windows' own animation is off).
  */
@@ -491,6 +555,7 @@ function DesktopPane() {
   return (
     <>
       <WindowsDesktopGroup />
+      <WindowsAppsGroup />
       <Group title="Dock">
         <Row label="Size">
           <Slider value={set.dockSize} min={32} max={96} onChange={(v) => set.set({ dockSize: v, dockMagnifiedSize: Math.max(set.dockMagnifiedSize, v) })} left={<span className="st-small">Small</span>} right={<span className="st-small">Large</span>} label="Dock size" />

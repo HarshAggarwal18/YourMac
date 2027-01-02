@@ -38,7 +38,7 @@ export const PANES: PaneDef[] = [
   { id: 'appearance', title: 'Appearance', icon: Palette, color: '#1c1c1e', keywords: ['dark mode', 'light mode', 'accent', 'theme', 'color', 'colour', 'tint', 'icon style', 'clear', 'tinted'], group: 2 },
   { id: 'accessibility', title: 'Accessibility', icon: Accessibility, color: '#0a84ff', keywords: ['reduce motion', 'transparency', 'contrast'], group: 2 },
   { id: 'controlcenter', title: 'Control Center', icon: SlidersHorizontal, color: '#8e8e93', keywords: ['menu bar', 'clock', 'battery percentage'], group: 2 },
-  { id: 'desktop', title: 'Desktop & Dock', icon: PanelBottom, color: '#1c1c1e', keywords: ['dock', 'magnification', 'minimize', 'hot corners', 'windows', 'tiling'], group: 2 },
+  { id: 'desktop', title: 'Desktop & Dock', icon: PanelBottom, color: '#1c1c1e', keywords: ['dock', 'magnification', 'minimize', 'hot corners', 'windows', 'tiling', 'window buttons', 'traffic lights', 'corners', 'borders', 'snap', 'shake', 'windows dark mode', 'taskbar'], group: 2 },
   { id: 'displays', title: 'Displays', icon: Monitor, color: '#0a84ff', keywords: ['brightness', 'night shift', 'resolution'], group: 2 },
   { id: 'wallpaper', title: 'Wallpaper', icon: Image, color: '#32ade6', keywords: ['background', 'desktop picture'], group: 2 },
   { id: 'battery', title: 'Battery', icon: BatteryFull, color: '#34c759', keywords: ['power', 'charge'], group: 3 },

@@ -86,6 +86,7 @@ if (config) {
       setBrightness: call('system:setBrightness'),
       openSettings: call('system:openSettings'),
       defaultBrowser: call('system:defaultBrowser'),
+      setAppearance: call('system:appearance'),
     },
     window: {
       quit: call('window:quit'),

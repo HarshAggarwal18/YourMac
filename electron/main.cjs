@@ -1203,6 +1203,16 @@ handle('system:openSettings', async (_e, page) => {
   if (IS_WIN && target) await shell.openExternal(`ms-settings:${target}`);
 });
 
+// YourMac's Light/Dark choice for its own native windows: Electron gives each
+// window Windows' dark title bar and acrylic tint from nativeTheme. 'auto'
+// follows Windows ('system'), which is also what prefers-color-scheme reads, so
+// YourMac never sets the value it follows.
+handle('system:appearance', (_e, mode) => {
+  if (mode !== 'light' && mode !== 'dark' && mode !== 'auto') throw new Error('appearance must be light, dark or auto');
+  nativeTheme.themeSource = mode === 'auto' ? 'system' : mode;
+  return true;
+});
+
 /** One string value from the registry (the default value without a name), or null. */
 async function regValue(key, name) {
   try {

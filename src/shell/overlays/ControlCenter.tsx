@@ -88,7 +88,7 @@ function Panel({ closing }: { closing: boolean }) {
               <small>{native ? 'Windows Settings' : 'Not available'}</small>
             </span>
           </button>
-          <button className="cc-row" onClick={() => s.set({ appearance: s.appearance === 'dark' ? 'light' : 'dark' })}>
+          <button className="cc-row" onClick={() => s.set({ appearance: s.appearance === 'dark' ? 'light' : 'dark', appearanceChosen: true })}>
             <span className={`cc-circle${s.appearance === 'dark' ? ' on' : ''}`}>
               <Moon size={15} />
             </span>

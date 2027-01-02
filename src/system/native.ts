@@ -184,6 +184,8 @@ export interface NativeBridge {
     openSettings(page: string): Promise<void>;
     /** Resolves null outside Windows or when Windows has no https handler on record. */
     defaultBrowser(): Promise<DefaultBrowser | null>;
+    /** YourMac's Light/Dark choice for its own native windows (title bars, acrylic tint); 'auto' follows Windows. */
+    setAppearance?(mode: 'light' | 'dark' | 'auto'): Promise<boolean>;
   };
   window: {
     quit(): Promise<void>;

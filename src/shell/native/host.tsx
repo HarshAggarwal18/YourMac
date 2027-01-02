@@ -20,6 +20,7 @@ import { startRecency, useSwitcher } from './switcher';
 import { forgetDocument, openNativeWindow } from './open';
 import { DesktopSurface, DockSurface, dockWindowBounds, MENUBAR_HEIGHT, MenubarSurface, OverlaySurface } from './surfaces';
 import { startWindowManager } from './windows';
+import { startWindowsLook } from './windowsLook';
 import { installKeyboard } from '../../system/keyboard';
 import { startNativeIntegration } from '../../system/integration';
 
@@ -172,6 +173,7 @@ async function start(): Promise<() => void> {
     offs.push(startGenie());
     offs.push(startHotkeys());
     offs.push(startTaskbar());
+    offs.push(startWindowsLook());
   }
   return () => {
     offs.forEach((f) => f());

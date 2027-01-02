@@ -17,6 +17,7 @@
  * Electron cannot do (other apps' windows, AppBars, taskbar, global keys).
  */
 const { BrowserWindow, screen, desktopCapturer, app, shell } = require('electron');
+const { LOOK_COMMANDS, lookArgs } = require('./chrome-args.cjs');
 
 const MENUBAR_H = 24;
 const WM_NCLBUTTONDBLCLK = 0x00a3;
@@ -682,16 +683,24 @@ function createDesktop({ handle, appUrl, preload, helper, devTools, log }) {
     'displays.list',
     'taskbar.status',
     'genie.configure',
+    // The look of real apps' windows and per-user Windows settings (src/shell/native/windowsLook.ts).
+    // The helper records every original first and puts it back on every way out.
+    ...LOOK_COMMANDS,
   ]);
+  const LOOK = new Set(LOOK_COMMANDS);
+  // Creating the traffic-light overlays walks every top-level window.
+  const SLOW = new Set(['window.snapshot', 'processes.list', 'chrome.configure']);
   handle('desktop:helper', async (_e, cmd, args) => {
     if (!EXTERNAL.has(cmd)) throw new Error(`not allowed: ${cmd}`);
     if (!helperOk) throw new Error('The Windows helper is not running.');
+    // Checked before anything else touches them: only known keys and values pass.
+    if (LOOK.has(cmd)) args = lookArgs(cmd, args);
     args = args && typeof args === 'object' ? args : {};
     // Dock tile rects arrive in DIPs: the helper wants physical pixels.
     if (cmd === 'genie.configure') args = genieArgs(args);
     else if (cmd === 'window.minimize' && args.to !== undefined) args = { ...args, to: physRect(args.to, 'to') };
     else if (cmd === 'window.restore' && args.from !== undefined) args = { ...args, from: physRect(args.from, 'from') };
-    const res = await helper.call(cmd, args, cmd === 'window.snapshot' || cmd === 'processes.list' ? 8000 : 4000);
+    const res = await helper.call(cmd, args, SLOW.has(cmd) ? 8000 : 4000);
     if (cmd === 'windows.list' && Array.isArray(res)) return res.map(withDip);
     if (cmd === 'window.info') return withDip(res);
     return res;

@@ -65,7 +65,7 @@ function commands(): { title: string; keywords: string[]; run: () => void }[] {
     {
       title: set.appearance === 'dark' ? 'Turn Off Dark Mode' : 'Turn On Dark Mode',
       keywords: ['dark mode', 'light mode', 'theme', 'toggle'],
-      run: () => set.set({ appearance: set.appearance === 'dark' ? 'light' : 'dark' }),
+      run: () => set.set({ appearance: set.appearance === 'dark' ? 'light' : 'dark', appearanceChosen: true }),
     },
     { title: set.focusMode ? 'Turn Off Do Not Disturb' : 'Turn On Do Not Disturb', keywords: ['focus', 'dnd'], run: () => set.set({ focusMode: !set.focusMode }) },
     { title: 'Empty Trash', keywords: ['trash', 'bin'], run: () => void import('../../system/menus').then((m) => m.confirmEmptyTrash()) },

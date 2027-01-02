@@ -1,4 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
+import { native } from '../system/native';
 import { useSettings } from '../system/settings';
 import { accentHex, buildThemeTokens, hexToRgb, THEME_TOKENS } from '../system/themes';
 import { averageColor, loadCustomWallpaper, wallpaperById } from '../system/wallpapers';
@@ -53,6 +54,13 @@ export function useWallpaperColor(enabled = true): string | undefined {
 /** Applies appearance, theme, accent and accessibility settings to the document. */
 export function useApplyTheme() {
   const mode = useTheme();
+  const appearance = useSettings((s) => s.appearance);
+
+  // The desktop app's own native windows (dark title bars, acrylic tint) follow
+  // the choice too. 'auto' hands it back to Windows, which is what it follows.
+  useEffect(() => {
+    void native?.system.setAppearance?.(appearance).catch(() => undefined);
+  }, [appearance]);
   const accent = useSettings((s) => s.accent);
   const theme = useSettings((s) => s.theme);
   const strength = useSettings((s) => s.themeStrength);

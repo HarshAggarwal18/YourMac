@@ -52,6 +52,13 @@ export interface SettingsState {
   computerName: string;
   avatarColor: string;
   appearance: Appearance;
+  /**
+   * The person has picked an Appearance themselves (the Appearance pane, the
+   * Control Center button or Spotlight's dark-mode command). Until then the
+   * default Light is not a choice, so Windows' own light/dark is left alone
+   * (matchWindowsAppearance, src/system/windowsLook.ts).
+   */
+  appearanceChosen: boolean;
   accent: Accent;
   /** System-wide colour theme for windows, menus, the Dock and apps. */
   theme: ThemeId;
@@ -76,6 +83,24 @@ export interface SettingsState {
   dockClickMinimizes: boolean;
   /** Shell mode: hide the Windows taskbar while YourMac is the desktop. */
   hideTaskbar: boolean;
+  /**
+   * Shell mode: Mac traffic lights over Windows apps' own caption buttons.
+   * This and the three settings below change how other apps' windows look
+   * (src/shell/native/windowsLook.ts); all of it is undone when YourMac quits.
+   */
+  windowButtons: boolean;
+  /** Rounded corners and a thin border matching Light/Dark on Windows apps, no accent colour on title bars. */
+  windowBorders: boolean;
+  /** Windows' own light/dark mode follows YourMac's Appearance once the person has picked Light or Dark (never in Auto). */
+  matchWindowsAppearance: boolean;
+  /** No Snap layouts pop-up or snap bar, no Shake to minimize. */
+  windowsSnapTweaks: boolean;
+  /**
+   * Set for people who were already using YourMac before the Windows apps
+   * settings existed (see migrateSettings): they get a one-time note about
+   * them, because the shell-mode consent screen they agreed to did not list them.
+   */
+  windowsLookNotice: boolean;
   titlebarDoubleClick: 'zoom' | 'minimize' | 'none';
   clock24h: boolean;
   showSeconds: boolean;
@@ -113,6 +138,7 @@ export const defaultSettings: Data = {
   computerName: 'YourMac',
   avatarColor: '#5e5ce6',
   appearance: 'light',
+  appearanceChosen: false,
   accent: 'blue',
   theme: 'default',
   themeStrength: 50,
@@ -132,6 +158,11 @@ export const defaultSettings: Data = {
   minimizeToAppIcon: false,
   dockClickMinimizes: true,
   hideTaskbar: true,
+  windowButtons: true,
+  windowBorders: true,
+  matchWindowsAppearance: true,
+  windowsSnapTweaks: true,
+  windowsLookNotice: false,
   titlebarDoubleClick: 'zoom',
   clock24h: false,
   showSeconds: false,
@@ -157,6 +188,30 @@ export const defaultSettings: Data = {
   muted: false,
 };
 
+/** The version of the stored settings; migrateSettings brings older ones up to it. */
+export const SETTINGS_VERSION = 2;
+
+/**
+ * Brings stored settings from an older version up to date. Keys that did not
+ * exist yet are not filled in here: they take their defaults when the stored
+ * settings are merged over defaultSettings.
+ *
+ * 1 -> 2: the Windows apps settings (window buttons, borders, light/dark and
+ * Snap). Someone who turned on shell mode before they existed did not agree
+ * to them on the consent screen: windowsLookNotice makes shell mode start with
+ * them off and offer them once (src/shell/native/windowsLook.ts). An
+ * Appearance other than the old default Light was picked by the person
+ * (appearanceChosen); a stored Light cannot be told from the default.
+ */
+export function migrateSettings(persisted: unknown, version: number): Partial<Data> {
+  const state: Partial<Data> = persisted && typeof persisted === 'object' ? { ...(persisted as Partial<Data>) } : {};
+  if (version < 2) {
+    state.windowsLookNotice = true;
+    if (state.appearanceChosen === undefined) state.appearanceChosen = state.appearance === 'dark' || state.appearance === 'auto';
+  }
+  return state;
+}
+
 export const useSettings = create<SettingsState>()(
   persist(
     (set) => ({
@@ -166,7 +221,8 @@ export const useSettings = create<SettingsState>()(
     }),
     {
       name: 'yourmac.settings',
-      version: 1,
+      version: SETTINGS_VERSION,
+      migrate: (persisted, version) => migrateSettings(persisted, version) as SettingsState,
       partialize: ({ set: _s, reset: _r, ...data }) => data,
       merge: (persisted, current) => ({ ...current, ...(persisted as Partial<Data>) }),
     },

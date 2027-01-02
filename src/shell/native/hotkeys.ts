@@ -4,7 +4,7 @@
  *
  *   Alt+Tab (hold Alt)      app switcher, including other apps; Shift goes back
  *   Alt+`                   next window of the same app
- *   Alt+Space or Win+S      Spotlight
+ *   Alt+Space or Win+S      Spotlight (also the Copilot key, which sends Shift+Win+F23)
  *   Win (tap) or Ctrl+Esc   Launchpad
  *   Win+Tab                 Mission Control
  *   Win+D or Win+M          show the desktop
@@ -50,7 +50,9 @@ export function setShellScreenshot(fn: (kind: 'screen' | 'area' | 'window') => v
 
 function onHotkey(id: string) {
   switch (id) {
+    // The helper reports the Copilot key as "spotlight"; "copilot" is accepted too.
     case 'spotlight':
+    case 'copilot':
       return void toggle('spotlight');
     case 'launchpad':
       return void toggle('launchpad');

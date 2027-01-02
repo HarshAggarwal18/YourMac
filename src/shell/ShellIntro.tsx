@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react';
 import { create } from 'zustand';
 import { AppIcon } from '../icons/AppIcon';
 import { native } from '../system/native';
+import { useSettings } from '../system/settings';
 import { useSystem } from '../system/store';
 import './shell-intro.css';
 
@@ -28,6 +29,14 @@ export function ShellIntro() {
   const [atLogin, setAtLogin] = useState(true);
   const [state, setState] = useState<'ask' | 'working' | 'error'>('ask');
   const [error, setError] = useState('');
+  const look = {
+    buttons: useSettings((s) => s.windowButtons),
+    borders: useSettings((s) => s.windowBorders),
+    match: useSettings((s) => s.matchWindowsAppearance),
+    snap: useSettings((s) => s.windowsSnapTweaks),
+    // What Windows' light/dark becomes now: only an Appearance the person picked is written.
+    windowsMode: useSettings((s) => (s.appearanceChosen && (s.appearance === 'light' || s.appearance === 'dark') ? s.appearance : null)),
+  };
 
   // Once, the first time the Windows app reaches the desktop.
   useEffect(() => {
@@ -61,6 +70,8 @@ export function ShellIntro() {
     try {
       // Only touch the sign-in setting if the box says something different.
       if (autostart !== null && atLogin !== autostart) await native!.desktop!.autostart(atLogin);
+      // This screen has just listed the Windows apps settings: no separate note about them later.
+      useSettings.getState().set({ windowsLookNotice: false });
       // YourMac restarts itself in shell mode.
       await native!.desktop!.setMode('shell');
     } catch (err) {
@@ -82,6 +93,23 @@ export function ShellIntro() {
         <ul>
           <li>The Windows taskbar is hidden. It comes back when you quit YourMac, and by itself if YourMac stops unexpectedly.</li>
           <li>The menu bar and the Dock keep their space on every screen, so maximized windows fit between them.</li>
+          {(look.buttons || look.borders) && (
+            <li>
+              Windows apps get {look.buttons ? 'Mac-style window buttons over their own' : ''}
+              {look.buttons && look.borders ? ', and ' : ''}
+              {look.borders ? 'rounded corners and a thin border that follows Light or Dark, instead of Windows’ accent colour on title bars' : ''}.
+            </li>
+          )}
+          {(look.match || look.snap) && (
+            <li>
+              {look.match &&
+                (look.windowsMode
+                  ? `Windows’ own light/dark mode is set to ${look.windowsMode === 'dark' ? 'Dark' : 'Light'} now, to match YourMac, and follows YourMac’s Appearance. `
+                  : 'Windows’ own light/dark mode stays as it is until you pick Light or Dark in YourMac’s Appearance; then it follows YourMac. ')}
+              {look.snap && 'Windows’ Snap pop-up, snap bar and Shake are turned off. '}
+              Your own Windows settings come back when you quit YourMac.
+            </li>
+          )}
           <li>
             YourMac answers Alt+Tab, the Windows key, Win+Tab, Win+D, Win+S, Win+A and Win+N, whichever app is in front. Ctrl+Alt+Del and Win+L
             stay with Windows.
@@ -90,7 +118,9 @@ export function ShellIntro() {
             <b>Ctrl+Alt+Shift+Backspace</b> always takes you straight back to plain Windows.
           </li>
         </ul>
-        <p className="si-small">Windows Explorer keeps running and nothing is installed into Windows. You can turn this off in System Settings › Desktop &amp; Dock.</p>
+        <p className="si-small">
+          Windows Explorer keeps running and nothing is installed into Windows. You can turn any of this off in System Settings › Desktop &amp; Dock.
+        </p>
         {autostart !== null && (
           <label className="si-check">
             <input type="checkbox" checked={atLogin} onChange={(e) => setAtLogin(e.target.checked)} disabled={state === 'working'} />

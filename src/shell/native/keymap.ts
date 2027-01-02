@@ -7,7 +7,7 @@ export const GLOBAL_SHORTCUTS: [string, string][] = [
   ['Switch apps (hold Alt, press Tab)', 'Alt+Tab'],
   ['Switch apps backwards', 'Alt+Shift+Tab'],
   ['Next window of the same app', 'Alt + the key above Tab'],
-  ['Spotlight', 'Alt+Space or Win+S'],
+  ['Spotlight', 'Alt+Space, Win+S or the Copilot key'],
   ['Launchpad', 'Win (tap) or Ctrl+Esc'],
   ['Mission Control', 'Win+Tab'],
   ['Show Desktop', 'Win+D or Win+M'],
