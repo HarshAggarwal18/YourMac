@@ -9,6 +9,7 @@ import { sys, useSystem } from '../../system/store';
 import { useSurfaceWindow } from '../../system/surface';
 import { usePresence } from '../usePresence';
 import { useScreen } from '../useScreen';
+import { useBlurredWallpaper } from '../useWallpaper';
 
 interface Tile {
   /** Frecency key: 'app:<id>' or 'ext:<target>'. */
@@ -34,6 +35,9 @@ function LaunchpadView({ closing }: { closing: boolean }) {
   const [page, setPage] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const wheelLock = useRef(0);
+  // Like a Mac: the desktop picture, blurred and a little darker, hides the windows.
+  // Until the blurred copy exists (or if it cannot be drawn) the translucent look stays.
+  const background = useBlurredWallpaper();
   const close = () => sys().setOverlay(null);
 
   const tiles: Tile[] = useMemo(() => {
@@ -95,7 +99,13 @@ function LaunchpadView({ closing }: { closing: boolean }) {
   };
 
   return (
-    <div className={`launchpad${closing ? ' closing' : ''}`} onPointerDown={(e) => e.target === e.currentTarget && close()} onWheel={onWheel} data-testid="launchpad">
+    <div
+      className={`launchpad${closing ? ' closing' : ''}${background ? ' has-bg' : ''}`}
+      onPointerDown={(e) => e.target === e.currentTarget && close()}
+      onWheel={onWheel}
+      data-testid="launchpad"
+    >
+      {background && <div className="lp-bg" style={{ background }} aria-hidden="true" />}
       <div className="lp-search" onPointerDown={(e) => e.stopPropagation()}>
         <svg width="12" height="12" viewBox="0 0 14 14" aria-hidden="true">
           <circle cx="5.8" cy="5.8" r="4.6" fill="none" stroke="currentColor" strokeWidth="1.6" />

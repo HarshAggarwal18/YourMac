@@ -8,14 +8,13 @@ import { appFor } from '../../apps/registry';
 import { AppIcon, NativeAppIcon } from '../../icons/AppIcon';
 import { spreadLayout } from '../../system/geometry';
 import { native } from '../../system/native';
-import { useSettings } from '../../system/settings';
 import { activeAppId, sys, useSystem } from '../../system/store';
 import { fromScreen, useSurface } from '../../system/surface';
 import type { Rect } from '../../system/types';
-import { wallpaperById } from '../../system/wallpapers';
 import { useShell } from '../shellState';
 import { usePresence } from '../usePresence';
 import { useScreen } from '../useScreen';
+import { useWallpaperBackground } from '../useWallpaper';
 import { displayOfRect } from './displays';
 import { appKeyOf, externalApps, focusWindow, iconOf, useExternal, useExternalApps } from './external';
 
@@ -54,7 +53,8 @@ function Mission({ closing, expose }: { closing: boolean; expose: boolean }) {
   const focusedId = useSystem((s) => s.focusedId);
   const currentSpace = useSystem((s) => s.currentSpace);
   const spaces = useSystem((s) => s.spaces);
-  const wallpaper = useSettings((s) => s.wallpaper);
+  // The desktop picture as the desktop shows it (a custom photo, the dark variant).
+  const wallpaper = useWallpaperBackground();
   const ext = useExternal((s) => s.windows);
   const front = useExternal((s) => s.front);
   const exposeApp = useShell((s) => s.exposeApp);
@@ -156,7 +156,7 @@ function Mission({ closing, expose }: { closing: boolean; expose: boolean }) {
     <>
       <div
         className={`mc-backdrop shell-mc-backdrop${closing ? ' closing' : ''}`}
-        style={{ background: wallpaperById(wallpaper).css }}
+        style={{ background: wallpaper }}
         onPointerDown={() => sys().setOverlay(null)}
         data-testid="mission-control"
       />
@@ -169,7 +169,7 @@ function Mission({ closing, expose }: { closing: boolean; expose: boolean }) {
                 <div key={sp.id} className="mc-space">
                   <div
                     className={`space-thumb${sp.id === currentSpace ? ' active' : ''}`}
-                    style={{ width: 150, height: Math.round((150 * scr.h) / scr.w), background: wallpaperById(wallpaper).css }}
+                    style={{ width: 150, height: Math.round((150 * scr.h) / scr.w), background: wallpaper }}
                     onClick={() => {
                       sys().switchSpace(sp.id);
                       sys().setOverlay(null);

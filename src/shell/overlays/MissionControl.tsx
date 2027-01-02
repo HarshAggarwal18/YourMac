@@ -6,10 +6,10 @@ import { useSettings } from '../../system/settings';
 import { activeAppId, sys, useSystem } from '../../system/store';
 import { useSurfaceWindow } from '../../system/surface';
 import type { Space, WindowState } from '../../system/types';
-import { wallpaperById } from '../../system/wallpapers';
 import { useShell } from '../shellState';
 import { usePresence } from '../usePresence';
 import { useScreen } from '../useScreen';
+import { useWallpaperBackground } from '../useWallpaper';
 
 const BAR_H = 140;
 
@@ -71,7 +71,7 @@ function MissionChrome({ closing, expose }: { closing: boolean; expose: boolean 
   const mission = useShell((s) => s.mission);
   const hover = useShell((s) => s.missionHover);
   const dragging = useShell((s) => s.missionDrag);
-  const wallpaper = useSettings((s) => s.wallpaper);
+  const wallpaper = useWallpaperBackground();
   const scr = useScreen();
   const win = useSurfaceWindow();
 
@@ -104,7 +104,7 @@ function MissionChrome({ closing, expose }: { closing: boolean; expose: boolean 
                   label={label}
                   active={sp.id === current}
                   windows={Object.values(windows).filter((w) => w.spaceId === sp.id && w.phase !== 'closing' && w.phase !== 'minimized' && !w.hidden)}
-                  wallpaper={wallpaperById(wallpaper).css}
+                  wallpaper={wallpaper}
                   scr={scr}
                   canRemove={spaces.filter((s) => !s.fullscreenWindow).length > 1 || !!sp.fullscreenWindow}
                 />

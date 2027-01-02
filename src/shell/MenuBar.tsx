@@ -10,12 +10,12 @@ import { openRealRole } from '../system/realApps';
 import { activeAppId, sys, useSystem } from '../system/store';
 import { useSurface } from '../system/surface';
 import type { MenuDef } from '../system/types';
-import { wallpaperById } from '../system/wallpapers';
 import { Menu } from './Menu';
 import { activateApp, closeWindow, externalApps, hideApp, minimizeWindow, quitApp, useExternal, useExternalApps, zoomWindow, type ExtApp } from './native/external';
 import { useShell } from './shellState';
 import { BatteryGlyph, ControlCenterGlyph, FocusGlyph, SearchGlyph, WifiGlyph } from './StatusIcons';
 import { useNow } from './useScreen';
+import { useWallpaperDarkTop } from './useWallpaper';
 import './menubar.css';
 
 function systemMenu(): MenuDef {
@@ -102,7 +102,8 @@ export function MenuBar() {
   const appMenus = useSystem((s) => (s.focusedId ? s.menus[s.focusedId] : undefined));
   const overlay = useSystem((s) => s.overlay);
   const fullscreen = useSystem((s) => !!s.spaces.find((sp) => sp.id === s.currentSpace)?.fullscreenWindow);
-  const wallpaper = useSettings((s) => s.wallpaper);
+  // A custom photo is measured; wallpaperById alone would answer for the first built-in wallpaper.
+  const darkTop = useWallpaperDarkTop();
   const focusMode = useSettings((s) => s.focusMode);
   const clock24h = useSettings((s) => s.clock24h);
   const showSeconds = useSettings((s) => s.showSeconds);
@@ -173,7 +174,6 @@ export function MenuBar() {
     return () => win.removeEventListener('pointermove', onMove);
   }, [fullscreen, open, win]);
 
-  const darkTop = wallpaperById(wallpaper).darkTop;
   const hidden = (fullscreen && !revealed && open === null) || overlay === 'launchpad' || overlay === 'mission';
 
   const openAt = (i: number) => {

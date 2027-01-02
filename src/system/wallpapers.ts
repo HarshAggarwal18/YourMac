@@ -50,6 +50,116 @@ export function wallpaperById(id: string): Wallpaper {
   return WALLPAPERS.find((w) => w.id === id) ?? WALLPAPERS[0];
 }
 
+/** Shown for a custom photo while it is still being read from IndexedDB, instead of another wallpaper. */
+export const WALLPAPER_LOADING = '#1c1c1e';
+
+/**
+ * The CSS background of the desktop picture, the one source for every place
+ * that shows it (desktop, lock screen, Launchpad, Mission Control).
+ *
+ * `custom` is the custom photo's data URL: undefined while it is still being
+ * read, null when none is stored (then the default wallpaper shows). A
+ * wallpaper with a dark variant follows the appearance. wallpaperById alone
+ * is not enough: it knows nothing of the custom photo and falls back to the
+ * first wallpaper.
+ */
+export function wallpaperBackground(id: string, theme: 'light' | 'dark', custom: string | null | undefined): string {
+  if (id === 'custom') {
+    if (custom) return `url("${custom}") center / cover no-repeat`;
+    if (custom === undefined) return WALLPAPER_LOADING;
+  }
+  const wp = wallpaperById(id);
+  return theme === 'dark' && wp.darkCss ? wp.darkCss : wp.css;
+}
+
+/**
+ * Splits a CSS background value into its layers at top-level commas (not the
+ * ones inside gradients or url()). Quoted URLs are skipped in one step, so a
+ * photo's data URL of several megabytes costs little.
+ */
+export function backgroundLayers(css: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < css.length; i++) {
+    const c = css[i];
+    if (c === '"' || c === "'") {
+      const end = css.indexOf(c, i + 1);
+      if (end < 0) break;
+      i = end;
+    } else if (c === '(') depth++;
+    else if (c === ')') depth = Math.max(0, depth - 1);
+    else if (c === ',' && depth === 0) {
+      out.push(css.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  out.push(css.slice(start).trim());
+  return out.filter(Boolean);
+}
+
+/** The picture in a background value: which layer it is and its URL. Null for pure gradients and colours. */
+export function backgroundImage(css: string): { layer: number; url: string } | null {
+  const layers = backgroundLayers(css);
+  for (let i = 0; i < layers.length; i++) {
+    const l = layers[i];
+    if (!l.startsWith('url(')) continue;
+    let rest = l.slice(4).trimStart();
+    const q = rest[0] === '"' || rest[0] === "'" ? rest[0] : '';
+    if (q) {
+      const end = rest.indexOf(q, 1);
+      if (end < 0) continue;
+      return { layer: i, url: rest.slice(1, end) };
+    }
+    const end = rest.indexOf(')');
+    if (end < 0) continue;
+    rest = rest.slice(0, end).trim();
+    if (rest) return { layer: i, url: rest };
+  }
+  return null;
+}
+
+/** The same background with one layer replaced by a picture that fills the screen (the pre-blurred copy). */
+export function replaceBackgroundImage(css: string, layer: number, url: string): string {
+  const layers = backgroundLayers(css);
+  if (layer < 0 || layer >= layers.length) return css;
+  layers[layer] = `url("${url}") center / cover no-repeat`;
+  return layers.join(', ');
+}
+
+export interface BlurPlan {
+  /** The blurred bitmap, a fraction of the screen's size; CSS scales it up, which only smooths it further. */
+  w: number;
+  h: number;
+  /** Blur radius in bitmap pixels: a 28th of the screen's long edge once scaled up (about 70 px on a 1920 px screen). */
+  radius: number;
+  /** The picture's edge is copied outward this far before blurring, so the edges do not darken. */
+  pad: number;
+  /** Where the picture goes on the padded canvas: centred and covering w × h, like background-size: cover. */
+  draw: { x: number; y: number; w: number; h: number };
+}
+
+/** The long edge of the blurred bitmap, in pixels. */
+export const BLUR_LONG_EDGE = 384;
+
+/** How to draw a picture of imgW × imgH blurred behind a screen of screenW × screenH. Null if a size is unusable. */
+export function blurPlan(imgW: number, imgH: number, screenW: number, screenH: number): BlurPlan | null {
+  const ok = (n: number) => Number.isFinite(n) && n > 0;
+  if (!ok(screenW) || !ok(screenH)) return null;
+  const k = Math.min(1, BLUR_LONG_EDGE / Math.max(screenW, screenH));
+  const w = Math.max(1, Math.round(screenW * k));
+  const h = Math.max(1, Math.round(screenH * k));
+  const radius = Math.max(2, Math.round(Math.max(w, h) / 28));
+  const pad = radius * 3;
+  // A picture with no size of its own (an SVG with only a viewBox) fills the screen as it is.
+  const iw = ok(imgW) ? imgW : w;
+  const ih = ok(imgH) ? imgH : h;
+  const cover = Math.max(w / iw, h / ih);
+  const dw = iw * cover;
+  const dh = ih * cover;
+  return { w, h, radius, pad, draw: { x: pad + (w - dw) / 2, y: pad + (h - dh) / 2, w: dw, h: dh } };
+}
+
 /** Custom wallpapers are stored as data URLs in IndexedDB. */
 export async function loadCustomWallpaper(): Promise<string | undefined> {
   return get<string>('yourmac.wallpaper.custom');
