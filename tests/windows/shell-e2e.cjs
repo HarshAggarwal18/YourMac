@@ -2272,6 +2272,18 @@ async function main() {
     }
     // Whether a click can still reach Windows' own close button somewhere (reported, not judged).
     const windowsClose = await input.cmd(`caption-button ${hwnd} close`).catch((e) => ({ error: e.message }));
+    // The patch must cover the buttons Windows really draws (DWM), not the older,
+    // narrower positions WM_NCHITTEST reports for classic windows.
+    if (windowsClose && windowsClose.via === 'DWM caption-button bounds' && ov.patch) {
+      const p = ov.patch;
+      const drawn = [];
+      for (const b of ['min', 'max']) drawn.push(await input.cmd(`caption-button ${hwnd} ${b}`).catch(() => null));
+      drawn.push(windowsClose);
+      for (const d of drawn) {
+        if (!d || d.via !== 'DWM caption-button bounds') continue;
+        if (!(d.x >= p.x && d.x < p.x + p.w && d.y >= p.y && d.y < p.y + p.h)) problems.push(`the patch ${JSON.stringify(p)} does not cover the button Windows draws at ${d.x},${d.y} (${JSON.stringify(d.box)})`);
+      }
+    }
     await publishGrab(shot.id, '10-traffic-lights', { x: rect.x + rect.w - 440, y: rect.y - 12, w: 460, h: 150 });
 
     // Grey while another window is active.

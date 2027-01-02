@@ -134,6 +134,9 @@ jobs:
       - name: Screenshots 7-9
         if: always()
         run: node scripts/annotate-selftest.mjs shell-e2e.jsonl "Shell mode e2e" --screenshots=6-8
+      - name: Screenshots 10-12
+        if: always()
+        run: node scripts/annotate-selftest.mjs shell-e2e.jsonl "Shell mode e2e" --screenshots=9-11
       - name: Restore Windows state whatever happened
         if: always()
         run: build\native\yourmac-helper.exe --restore
