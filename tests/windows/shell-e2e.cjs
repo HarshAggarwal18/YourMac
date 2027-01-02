@@ -284,7 +284,27 @@ async function osClick(page, selector, beforeClick) {
   await input.cmd(`move ${p.x} ${p.y}`);
   await sleep(450);
   if (beforeClick) await beforeClick();
-  p = await screenPoint(page, selector);
+  // The Dock magnifies under the pointer and tiles can come and go (a window
+  // opening elsewhere): click only once the element stays put under the pointer
+  // and is what the page itself finds there (Windows CI once clicked the Trash).
+  for (let i = 0; i < 10; i++) {
+    p = await screenPoint(page, selector);
+    await input.cmd(`move ${p.x} ${p.y}`);
+    await sleep(120);
+    const q = await screenPoint(page, selector);
+    const hit = await page.evaluate((sel) => {
+      const el = document.querySelector(sel);
+      if (!el) return false;
+      const r = el.getBoundingClientRect();
+      const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return !!at && (at === el || el.contains(at));
+    }, selector);
+    if (hit && Math.abs(q.x - p.x) <= 2 && Math.abs(q.y - p.y) <= 2) {
+      p = q;
+      break;
+    }
+    p = q;
+  }
   await input.cmd(`click ${p.x} ${p.y}`);
   return p;
 }
@@ -2606,9 +2626,26 @@ async function main() {
       notepad: rect,
     };
     if (!blurred) detail.note = 'Launchpad never showed its blurred desktop picture (.launchpad.has-bg), so it kept the translucent look';
+    // Notepad's page is near-white and colourless; the blurred desktop picture
+    // is coloured. A window that shows through (even darkened by a translucent
+    // backdrop) keeps its grey; a hidden one takes the picture's colour, like
+    // the area around it. Brightness alone cannot tell when the wallpaper next
+    // to the window is bright too (Windows CI: edge contrast 9 before).
+    const sat = (hex) => {
+      const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex || '');
+      if (!m) return null;
+      const v = [m[1], m[2], m[3]].map((x) => parseInt(x, 16));
+      const hi = Math.max(...v);
+      return hi ? (hi - Math.min(...v)) / hi : 0;
+    };
+    const satIn = sat(a.insideEdge.mean);
+    const satOut = sat(a.outsideEdge.mean);
+    detail.saturation = { withLaunchpad: { insideEdge: satIn, outsideEdge: satOut }, before: { insideEdge: sat(b.insideEdge.mean), outsideEdge: sat(b.outsideEdge.mean) } };
     const problems = [];
-    if (c0 < 40) problems.push(`Notepad does not stand out from what is around it before Launchpad opens (edge contrast ${c0}, at least 40 needed), so this cannot be judged`);
-    else if (c1 > limit) problems.push(`Notepad still shows through Launchpad: its edge contrast is ${c1} with Launchpad open, ${c0} before (at most ${limit})`);
+    if (b.insideEdge.nearWhite < 0.5) problems.push(`Notepad's white page is not where it should be before Launchpad opens (only ${Math.round(b.insideEdge.nearWhite * 100)}% near-white inside its edge), so this cannot be judged`);
+    if (a.insideEdge.nearWhite > 0.1) problems.push(`Notepad's white page still shows through Launchpad (${Math.round(a.insideEdge.nearWhite * 100)}% near-white inside its edge)`);
+    if (satIn !== null && satOut !== null && Math.abs(satIn - satOut) > 0.2) problems.push(`where Notepad was, Launchpad does not look like the blurred picture around it (colour saturation ${satIn.toFixed(2)} inside vs ${satOut.toFixed(2)} outside)`);
+    if (c0 >= 40 && c1 > limit) problems.push(`Notepad still shows through Launchpad: its edge contrast is ${c1} with Launchpad open, ${c0} before (at most ${limit})`);
     if (changed !== null && changed < 0.5) problems.push(`only ${Math.round(changed * 100)}% of Notepad's area changed when Launchpad opened (at least 50%)`);
     if (problems.length) throw new Error(`${problems.join('; ')}\n${JSON.stringify(detail)}`);
     return detail;
