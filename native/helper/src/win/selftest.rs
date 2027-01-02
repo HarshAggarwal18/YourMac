@@ -5,6 +5,9 @@
 //! It starts the helper as a child process and talks to it exactly the way
 //! Electron does, over stdin/stdout, so the protocol is tested end to end.
 
+mod tweak_checks;
+mod window_buttons;
+
 use super::{genie, hook, taskbar, util::*};
 use crate::genie as geo;
 use crate::keys::{Injected, VK_BACK, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_TAB};
@@ -655,6 +658,9 @@ pub fn run() -> i32 {
         let _ = c.kill();
     }
 
+    // ---- Mac window buttons and DWM corners on real windows ------------------
+    window_buttons::run(&mut r, &mut h, &primary);
+
     match h.call("processes.list", json!({})) {
         Ok(v) => {
             let n = v.as_array().map(|a| a.len()).unwrap_or(0);
@@ -758,6 +764,7 @@ pub fn run() -> i32 {
     }
 
     genie_exit_checks(&mut r, &primary, min_animate_before);
+    tweak_checks::run(&mut r);
 
     // Leave the machine as we found it, whatever happened above.
     let _ = super::watchdog::restore_record(crate::state::load(&super::watchdog::path()));

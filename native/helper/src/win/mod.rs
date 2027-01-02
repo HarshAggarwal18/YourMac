@@ -6,6 +6,8 @@
 //! - stdout writer: the only thread that writes to stdout.
 //! - keyboard hook thread (hook.rs), started on demand.
 //! - animation thread (genie.rs), started on demand: the Genie for real windows.
+//! - window-buttons thread (overlay.rs), started on demand: Mac traffic lights
+//!   over real app windows and their DWM corners/borders (chrome.rs).
 //! - short-lived workers for slow calls (snapshots, process lists).
 //!
 //! Re-entrancy rule: Win32 callbacks (WinEvents, AppBar notifications, sent
@@ -14,14 +16,17 @@
 
 pub mod appbar;
 pub mod apps;
+pub mod chrome;
 pub mod genie;
 pub mod hook;
+pub mod overlay;
 pub mod power;
 pub mod procs;
 pub mod selftest;
 pub mod snapshot;
 pub mod taskbar;
 pub mod tracker;
+pub mod tweaks;
 pub mod util;
 pub mod watchdog;
 
@@ -617,6 +622,8 @@ impl Server {
 
     fn restore_all(&mut self, keep_autohide: bool) {
         hook::stop();
+        // Traffic-light overlays go, and the DWM corners/borders are reset.
+        overlay::stop_all();
         self.bars.remove_all();
         self.state.appbars.clear();
         if self.state.taskbar_hidden {
@@ -635,6 +642,8 @@ impl Server {
         if self.genie.effect.take().is_some() {
             self.set_geom_tracking(false);
         }
+        // Windows settings from tweaks.apply, where they are still what YourMac wrote.
+        tweaks::restore_recorded(&mut self.state, None, true);
         let _ = save(&self.state_path, &self.state);
     }
 
@@ -660,6 +669,7 @@ impl Server {
                         .collect();
                 }
                 self.tracker.excluded_pids.push(std::process::id());
+                overlay::set_excluded(&self.tracker.excluded_pids);
                 let (changes, _) = self.tracker.reconcile();
                 drop(changes); // initial state is fetched with windows.list
                 json!({ "version": VERSION, "protocol": PROTOCOL, "pid": std::process::id(), "recovered": self.recovered })
@@ -697,6 +707,11 @@ impl Server {
             }
             "window.restore" => return self.restore(req),
             "genie.configure" => self.configure_genie(a)?,
+            // Answered by the window-buttons thread (win/overlay.rs).
+            "chrome.configure" => {
+                return overlay::configure(req.id, a, &self.tracker.excluded_pids)
+            }
+            "chrome.status" => return overlay::status(req.id),
             "window.zoom" => json!({ "ok": tracker::zoom(Self::hwnd_arg(a)?) }),
             "window.close" => json!({ "ok": tracker::close(Self::hwnd_arg(a)?) }),
             "window.setBounds" => {
@@ -833,6 +848,11 @@ impl Server {
                 return Ok(None);
             }
             "system.counters" => procs::system(),
+            "tweaks.apply" => {
+                tweaks::apply(&mut self.state, &self.state_path, &mut self.watchdog, a)?
+            }
+            "tweaks.status" => tweaks::status(&self.state),
+            "tweaks.restore" => tweaks::restore_command(&mut self.state, &self.state_path, a)?,
             "shell.restore" => {
                 self.restore_all(false);
                 json!({ "restored": true })
@@ -948,6 +968,7 @@ unsafe extern "system" fn server_wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPAR
                             s.restore_all(keep);
                         }
                     } else {
+                        overlay::stop_all();
                         let s = load(&watchdog::path());
                         watchdog::restore_record(s);
                     }
@@ -1079,7 +1100,7 @@ fn serve() -> i32 {
     if recovered {
         emit(event(
             "recovered",
-            json!({ "message": "Restored the Windows settings left behind by a previous crash (taskbar, screen space, minimize animation)." }),
+            json!({ "message": "Restored the Windows settings left behind by a previous crash (taskbar, screen space, minimize animation, light/dark mode, Snap and Shake)." }),
         ));
     }
 

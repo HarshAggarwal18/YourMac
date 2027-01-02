@@ -1,7 +1,9 @@
 //! The crash-recovery record. Every system change the helper makes is written
 //! here first, so a watchdog or the next start can undo it even after a crash.
 
+use crate::tweaks::Record;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -22,6 +24,17 @@ pub struct ShellState {
     /// for the session only (never written to the user's profile), but it is
     /// still put back on every exit path.
     pub minimize_animation_original: Option<i32>,
+    /// Windows settings YourMac changed with tweaks.apply (dark mode, the Snap
+    /// pop-up, Shake, ...), by tweak name: the person's own values and what
+    /// YourMac wrote. Put back on every exit path, but only where Windows still
+    /// has what YourMac wrote: a value the person changed since stays theirs.
+    pub tweaks: BTreeMap<String, Record>,
+    /// Tweak names a restore left alone because the person had changed them in
+    /// Windows since YourMac wrote them. Nothing to undo (not part of
+    /// is_dirty): after a crash the restarted helper reports them
+    /// (tweaks.status keptByPerson), so YourMac does not write the person's
+    /// choice over again. Cleared when tweaks.apply names the tweak.
+    pub tweaks_kept: Vec<String>,
 }
 
 impl ShellState {
@@ -29,6 +42,7 @@ impl ShellState {
         self.taskbar_hidden
             || !self.appbars.is_empty()
             || self.minimize_animation_original.is_some()
+            || !self.tweaks.is_empty()
     }
 }
 
@@ -150,6 +164,79 @@ mod tests {
         assert!(text.contains("\"minimizeAnimationOriginal\": 1"), "{text}");
         assert_eq!(load(&p), s);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn records_without_tweaks_still_load() {
+        // A record written by the Phase 2 helper, before tweaks existed.
+        let old = r#"{
+          "helperPid": 4242,
+          "taskbarHidden": false,
+          "taskbarOriginalState": null,
+          "keepAutohideAtLogon": false,
+          "appbars": [],
+          "minimizeAnimationOriginal": 1
+        }"#;
+        let s: ShellState = serde_json::from_str(old).unwrap();
+        assert!(s.tweaks.is_empty());
+        assert_eq!(s.minimize_animation_original, Some(1));
+    }
+
+    #[test]
+    fn a_recorded_tweak_alone_makes_the_record_dirty_and_round_trips() {
+        let mut s = ShellState {
+            helper_pid: 11,
+            ..Default::default()
+        };
+        assert!(!s.is_dirty());
+        let rec = Record {
+            original: BTreeMap::from([
+                ("AppsUseLightTheme".to_string(), Some(1)),
+                ("SystemUsesLightTheme".to_string(), None),
+            ]),
+            written: BTreeMap::from([
+                ("AppsUseLightTheme".to_string(), Some(0)),
+                ("SystemUsesLightTheme".to_string(), Some(0)),
+            ]),
+        };
+        s.tweaks.insert("darkMode".into(), rec.clone());
+        assert!(
+            s.is_dirty(),
+            "a changed Windows setting must be put back after a crash"
+        );
+
+        let d = temp_dir("tweaks");
+        let p = state_path(&d);
+        save(&p, &s).unwrap();
+        let text = std::fs::read_to_string(&p).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(v["tweaks"]["darkMode"]["original"]["AppsUseLightTheme"], 1);
+        assert!(v["tweaks"]["darkMode"]["original"]["SystemUsesLightTheme"].is_null());
+        assert_eq!(
+            v["tweaks"]["darkMode"]["written"]["SystemUsesLightTheme"],
+            0
+        );
+        let back = load(&p);
+        assert_eq!(back, s);
+        assert_eq!(back.tweaks["darkMode"], rec);
+
+        s.tweaks.clear();
+        assert!(!s.is_dirty());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn tweaks_kept_by_the_person_are_not_a_change_to_undo() {
+        let s = ShellState {
+            helper_pid: 12,
+            tweaks_kept: vec!["darkMode".into()],
+            ..Default::default()
+        };
+        assert!(!s.is_dirty(), "nothing of YourMac's is left to put back");
+        let text = serde_json::to_string(&s).unwrap();
+        assert!(text.contains("\"tweaksKept\":[\"darkMode\"]"), "{text}");
+        let back: ShellState = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, s);
     }
 
     #[test]

@@ -11,6 +11,8 @@ mod genie;
 mod keys;
 mod protocol;
 mod state;
+mod traffic;
+mod tweaks;
 #[cfg(windows)]
 mod win;
 

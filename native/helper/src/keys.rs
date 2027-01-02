@@ -45,6 +45,8 @@ pub const VK_RCONTROL: u32 = 0xA3;
 pub const VK_LMENU: u32 = 0xA4;
 pub const VK_RMENU: u32 = 0xA5;
 pub const VK_OEM_3: u32 = 0xC0; // ` on US layouts
+/// The Copilot key on newer laptops sends LShift+LWin+F23.
+pub const VK_F23: u32 = 0x86;
 /// Unassigned virtual key used to mask lone Win/Alt releases.
 pub const VK_MASK: u32 = 0xE8;
 
@@ -448,6 +450,24 @@ impl Machine {
                 reverse: mods.shift,
             });
             self.swallow_down(vk, &mut out);
+            return out;
+        }
+
+        // The Copilot key arrives as LShift+LWin+F23 (either Shift is accepted).
+        // It opens Spotlight, reported exactly like Alt+Space. Swallowing F23
+        // stops Windows opening Copilot; the swallow inside a Win hold masks the
+        // Win release (no Start menu), and the Win hold counts as used, so the
+        // release is not a Launchpad tap.
+        if vk == VK_F23 && mods.win && mods.shift && !mods.ctrl && !mods.alt {
+            if self.on(Hotkey::Spotlight) {
+                if !repeat {
+                    out.events.push(KeyEventOut::Hotkey {
+                        id: Hotkey::Spotlight.id(),
+                        shift: false,
+                    });
+                }
+                self.swallow_down(vk, &mut out);
+            }
             return out;
         }
 
@@ -1023,6 +1043,108 @@ mod tests {
             press(&mut m, VK_TAB),
             Outcome::default(),
             "Alt was released while we were not looking"
+        );
+    }
+
+    fn spotlight() -> Vec<KeyEventOut> {
+        vec![KeyEventOut::Hotkey {
+            id: "spotlight",
+            shift: false,
+        }]
+    }
+
+    #[test]
+    fn copilot_key_opens_spotlight_not_copilot_and_not_launchpad() {
+        // The order Windows reports for the key: LWin, LShift, F23, then releases.
+        let mut m = Machine::new();
+        assert_eq!(press(&mut m, VK_LWIN), Outcome::default());
+        assert_eq!(press(&mut m, VK_LSHIFT), Outcome::default());
+        let o = press(&mut m, VK_F23);
+        assert!(o.swallow, "Windows must never see F23, or Copilot opens");
+        assert_eq!(o.events, spotlight(), "the same event as Alt+Space");
+        assert!(
+            press(&mut m, VK_F23).events.is_empty(),
+            "auto-repeat does not reopen it"
+        );
+        assert!(release(&mut m, VK_F23).swallow);
+        assert_eq!(release(&mut m, VK_LSHIFT), Outcome::default());
+        let o = release(&mut m, VK_LWIN);
+        assert!(o.events.is_empty(), "no Launchpad: the Win hold was used");
+        assert_eq!(o.inject, masked(VK_LWIN), "and no Start menu");
+
+        // Shift first, and releases in another order.
+        let mut m = Machine::new();
+        press(&mut m, VK_LSHIFT);
+        press(&mut m, VK_LWIN);
+        assert_eq!(press(&mut m, VK_F23).events, spotlight());
+        assert!(release(&mut m, VK_F23).swallow);
+        let o = release(&mut m, VK_LWIN);
+        assert!(o.events.is_empty());
+        assert_eq!(o.inject, masked(VK_LWIN));
+        assert_eq!(release(&mut m, VK_LSHIFT), Outcome::default());
+    }
+
+    #[test]
+    fn a_windows_key_tap_still_opens_launchpad_after_the_copilot_key() {
+        let mut m = Machine::new();
+        press(&mut m, VK_LWIN);
+        press(&mut m, VK_LSHIFT);
+        press(&mut m, VK_F23);
+        release(&mut m, VK_F23);
+        release(&mut m, VK_LSHIFT);
+        release(&mut m, VK_LWIN);
+        press(&mut m, VK_LWIN);
+        let o = release(&mut m, VK_LWIN);
+        assert_eq!(
+            o.events,
+            vec![KeyEventOut::Hotkey {
+                id: "launchpad",
+                shift: false
+            }]
+        );
+        assert_eq!(o.inject, masked(VK_LWIN));
+    }
+
+    #[test]
+    fn copilot_key_is_left_to_windows_when_shortcuts_are_off() {
+        let mut m = Machine::new();
+        m.enabled = false;
+        press(&mut m, VK_LWIN);
+        press(&mut m, VK_LSHIFT);
+        assert_eq!(press(&mut m, VK_F23), Outcome::default());
+        assert_eq!(release(&mut m, VK_F23), Outcome::default());
+        release(&mut m, VK_LSHIFT);
+        assert_eq!(release(&mut m, VK_LWIN), Outcome::default());
+
+        // Spotlight switched off alone: Copilot opens, and the Win release is
+        // not masked because Windows saw F23.
+        let mut m = Machine::new();
+        m.mask = ALL_ENABLED & !Hotkey::Spotlight.bit();
+        press(&mut m, VK_LWIN);
+        press(&mut m, VK_LSHIFT);
+        assert_eq!(press(&mut m, VK_F23), Outcome::default());
+        release(&mut m, VK_F23);
+        release(&mut m, VK_LSHIFT);
+        assert_eq!(release(&mut m, VK_LWIN), Outcome::default());
+    }
+
+    #[test]
+    fn f23_without_the_copilot_chord_passes_through() {
+        let mut m = Machine::new();
+        assert_eq!(press(&mut m, VK_F23), Outcome::default(), "plain F23");
+        release(&mut m, VK_F23);
+        let mut m = Machine::new();
+        press(&mut m, VK_LWIN);
+        assert_eq!(press(&mut m, VK_F23), Outcome::default(), "Win+F23");
+        release(&mut m, VK_F23);
+        let mut m = Machine::new();
+        press(&mut m, VK_LCONTROL);
+        press(&mut m, VK_LWIN);
+        press(&mut m, VK_LSHIFT);
+        assert_eq!(
+            press(&mut m, VK_F23),
+            Outcome::default(),
+            "Ctrl+Win+Shift+F23"
         );
     }
 
