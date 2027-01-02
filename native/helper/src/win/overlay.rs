@@ -104,6 +104,11 @@ const EXPLORER_TITLE_BAR: &str = "TITLE_BAR_SCAFFOLDING_WINDOW_CLASS";
 
 // ---- the public side (called from the server thread) ---------------------------
 
+/// When an overlay is re-checked after its window was activated or moved by
+/// YourMac (ms): soon for the common case, later for slow raises and for the
+/// end of a Genie restore.
+const CHECK_AFTER_MS: [u64; 5] = [0, 60, 250, 600, 1200];
+
 enum Cmd {
     Configure {
         id: Option<u64>,
@@ -117,6 +122,8 @@ enum Cmd {
     Off {
         done: Sender<()>,
     },
+    /// YourMac itself acted on this window: re-check its overlay soon.
+    Nudge(isize),
 }
 
 struct Handle {
@@ -189,6 +196,16 @@ pub fn status(id: u64) -> Result<Option<Value>, String> {
 pub fn set_excluded(excluded: &[u32]) {
     if running() {
         let _ = send(Cmd::Excluded(excluded.to_vec()));
+    }
+}
+
+/// The helper itself focused, restored, zoomed, moved or minimized this window.
+/// The WinEvents for such changes can be attributed to the helper's own thread,
+/// or arrive before the window is raised, so the lights thread re-checks the
+/// overlay's position and z-order a few times over the next second.
+pub fn nudge(hwnd: isize) {
+    if running() {
+        let _ = send(Cmd::Nudge(hwnd));
     }
 }
 
@@ -276,6 +293,11 @@ unsafe extern "system" fn on_win_event(
     if id_object != OBJID_WINDOW.0 || id_child != CHILDID_SELF as i32 {
         return;
     }
+    if event != EVENT_OBJECT_DESTROY && is_own_window(h) {
+        // The overlays, the Genie host and the AppBars: never decorated, and
+        // their own show/hide/move must not feed back into the engine.
+        return;
+    }
     if event != EVENT_OBJECT_DESTROY && event != EVENT_SYSTEM_FOREGROUND {
         // Only top-level windows matter; a destroyed window can no longer be asked.
         if unsafe { GetAncestor(h, GA_ROOT) } != h {
@@ -286,6 +308,12 @@ unsafe extern "system" fn on_win_event(
         event,
         hwnd: h.0 as isize,
     });
+}
+
+fn is_own_window(h: HWND) -> bool {
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+    pid != 0 && pid == std::process::id()
 }
 
 fn lparam_xy(lp: LPARAM) -> (i32, i32) {
@@ -1202,6 +1230,8 @@ enum Task {
     Probe(isize),
     Sample(isize),
     Show(isize),
+    /// Re-read the target's frame and put the overlay back directly above it.
+    Check(isize),
     ProbeAll,
 }
 
@@ -1307,6 +1337,19 @@ impl Engine {
                 self.off();
                 let _ = done.send(());
             }
+            Cmd::Nudge(k) => {
+                let fg = key(unsafe { GetForegroundWindow() });
+                if fg != self.foreground {
+                    self.win_event(EVENT_SYSTEM_FOREGROUND, fg);
+                }
+                if self.overlays.contains_key(&k) {
+                    for ms in CHECK_AFTER_MS {
+                        self.later(ms, Task::Check(k));
+                    }
+                } else if self.cfg.traffic_lights {
+                    self.later(150, Task::Evaluate(k));
+                }
+            }
         }
     }
 
@@ -1410,7 +1453,12 @@ impl Engine {
         if !self.hooks.is_empty() {
             return;
         }
-        let flags = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
+        // Not WINEVENT_SKIPOWNPROCESS: when the helper itself activates or
+        // raises a window (window.focus from a Dock click), Windows can report the
+        // z-order change as the helper's own event, and skipping it left the
+        // overlay under its window (Windows CI). Our own windows are filtered in
+        // on_win_event instead.
+        let flags = WINEVENT_OUTOFCONTEXT;
         for (lo, hi) in [
             (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
             (EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND),
@@ -1523,6 +1571,7 @@ impl Engine {
                         self.later(120, Task::Sample(k));
                     }
                 }
+                Task::Check(k) => self.check(k),
                 Task::ProbeAll => {
                     let keys: Vec<isize> = self.overlays.keys().copied().collect();
                     for k in keys {
@@ -2042,6 +2091,13 @@ impl Engine {
                         self.later(400, Task::Sample(x));
                     }
                 }
+                // The foreground event can come before the window is raised, and
+                // the raise itself may not be reported to us (see `nudge`).
+                if self.overlays.contains_key(&k) {
+                    for ms in CHECK_AFTER_MS {
+                        self.later(ms, Task::Check(k));
+                    }
+                }
                 self.z_dirty = true;
                 if let Some(c) = self.candidate(h) {
                     self.apply_chrome(&c);
@@ -2140,6 +2196,23 @@ impl Engine {
             }
             EVENT_OBJECT_LOCATIONCHANGE if ours => self.location(k),
             _ => {}
+        }
+    }
+
+    /// After an activation or one of YourMac's own window actions: follow the
+    /// frame, show or hide as needed, and restore "directly above the target".
+    fn check(&mut self, k: isize) {
+        if !self.overlays.contains_key(&k) {
+            return;
+        }
+        self.location(k);
+        let Some(o) = self.overlays.get_mut(&k) else {
+            return;
+        };
+        if o.shown && prev_window(o.target) != Some(o.ov) {
+            o.place(false);
+        } else if !o.shown && !o.hidden.any() {
+            self.update_visibility(k);
         }
     }
 

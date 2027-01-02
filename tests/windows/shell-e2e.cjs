@@ -284,7 +284,27 @@ async function osClick(page, selector, beforeClick) {
   await input.cmd(`move ${p.x} ${p.y}`);
   await sleep(450);
   if (beforeClick) await beforeClick();
-  p = await screenPoint(page, selector);
+  // The Dock magnifies under the pointer and tiles can come and go (a window
+  // opening elsewhere): click only once the element stays put under the pointer
+  // and is what the page itself finds there (Windows CI once clicked the Trash).
+  for (let i = 0; i < 10; i++) {
+    p = await screenPoint(page, selector);
+    await input.cmd(`move ${p.x} ${p.y}`);
+    await sleep(120);
+    const q = await screenPoint(page, selector);
+    const hit = await page.evaluate((sel) => {
+      const el = document.querySelector(sel);
+      if (!el) return false;
+      const r = el.getBoundingClientRect();
+      const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return !!at && (at === el || el.contains(at));
+    }, selector);
+    if (hit && Math.abs(q.x - p.x) <= 2 && Math.abs(q.y - p.y) <= 2) {
+      p = q;
+      break;
+    }
+    p = q;
+  }
   await input.cmd(`click ${p.x} ${p.y}`);
   return p;
 }
@@ -1084,6 +1104,28 @@ async function waitOverlay(hwnd, what, pred = () => true, timeout = 8000) {
   } catch (err) {
     throw new Error(`${err.message}\nchrome.status: ${JSON.stringify(statusBrief(st)).slice(0, 3000)}\nthis window: ${JSON.stringify(overlayFor(st, hwnd) || skippedFor(st, hwnd))}`);
   }
+}
+
+/**
+ * Waits until Windows stacks the overlay window directly above its app window
+ * (what a person sees: the traffic lights over the app's own buttons), and
+ * returns how long that took after `since`. A Dock click focuses the window
+ * through the helper, and the overlay must follow within a moment.
+ */
+async function overlayOnTop(hwnd, overlay, since, limitMs = 1000) {
+  let order = null;
+  try {
+    await until('the traffic-light overlay directly above its window in Windows’ z-order', async () => {
+      order = (await input.cmd('windows')).windows || [];
+      const i = order.findIndex((w) => Number(w.hwnd) === Number(hwnd));
+      return i > 0 && Number(order[i - 1].hwnd) === Number(overlay);
+    }, 4000, 50);
+  } catch (err) {
+    throw new Error(`${err.message}\nwindows front to back: ${JSON.stringify((order || []).slice(0, 8))}`);
+  }
+  const ms = Date.now() - since;
+  if (ms > limitMs) throw new Error(`the traffic lights took ${ms} ms to come back over the window after it was brought forward (limit ${limitMs} ms): until then Windows' own buttons show`);
+  return ms;
 }
 
 const centreOf = (r) => ({ x: Math.floor(r.x + r.w / 2), y: Math.floor(r.y + r.h / 2) });
@@ -2239,6 +2281,7 @@ async function main() {
     const placed = await placeWindow(hwnd, want);
     const rect = (placed && placed.rect) || want;
     if (!np2) np2 = await openNotepad(secondNotepadRect(work));
+    const focusedAt = Date.now();
     await bringForward(hwnd, 'Notepad');
     // The pointer on Notepad's text, away from the lights (over them they show their symbols).
     const rest = { x: rect.x + 60, y: rect.y + Math.round(rect.h / 2) };
@@ -2252,6 +2295,7 @@ async function main() {
       });
     };
     const ov = await waitOverlay(hwnd, 'a shown traffic-light overlay on Notepad, active, over its top-right caption buttons', (o) => o.active === true && inCaption(o), 10000);
+    const onTopMs = await overlayOnTop(hwnd, ov.overlay, focusedAt);
     lit = ov;
     await sleep(400); // the symbols go when the pointer has left
     const problems = [];
@@ -2317,6 +2361,7 @@ async function main() {
       overlayWindow: mine,
       overlayWindows: wins.count,
       windowsCloseButton: windowsClose,
+      onTopMs,
       border: Array.isArray(st.borders) ? st.borders.find((x) => Number(x.hwnd) === hwnd) || null : st.borders,
       borderErrors: st.borderErrors,
       windowsBuild: st.windowsBuild,
@@ -2330,8 +2375,11 @@ async function main() {
     if (!lit) skip('Notepad has no traffic lights (see the check above)');
     const hwnd = Number(np.hwnd);
     const problems = [];
+    const focusedAt = Date.now();
     await bringForward(hwnd, 'Notepad');
     const ov = await waitOverlay(hwnd, 'Notepad’s traffic lights, active', (o) => o.active === true, 5000);
+    // Never click before the lights are really on top: under them is Windows' own close button.
+    await overlayOnTop(hwnd, ov.overlay, focusedAt);
     const yellow = centreOf(ov.buttons.minimize);
     await genieMark();
     await input.cmd(`click ${yellow.x} ${yellow.y}`);
@@ -2368,8 +2416,10 @@ async function main() {
     try {
       if (!np2) np2 = await openNotepad(secondNotepadRect(await workPhys()));
       const second = np2;
+      const secondAt = Date.now();
       await bringForward(second, 'the second Notepad');
       const ov2 = await waitOverlay(second, 'traffic lights on the second Notepad', () => true, 8000);
+      await overlayOnTop(second, ov2.overlay, secondAt);
       const g1 = centreOf(ov2.buttons.maximize);
       await input.cmd(`click ${g1.x} ${g1.y}`);
       green.maximized = await until('the second Notepad to maximize', async () => (await winInfo(second))?.maximized === true, 4000).then(() => true, () => false);
@@ -2378,6 +2428,7 @@ async function main() {
         // The lights move with the window's caption buttons.
         const moved = (o) => Math.abs(centreOf(o.buttons.maximize).x - g1.x) + Math.abs(centreOf(o.buttons.maximize).y - g1.y) > 20;
         const ovMax = await waitOverlay(second, 'traffic lights on the maximized second Notepad', moved, 6000);
+        await overlayOnTop(second, ovMax.overlay, Date.now(), 4000);
         const g2 = centreOf(ovMax.buttons.maximize);
         await input.cmd(`click ${g2.x} ${g2.y}`);
         green.restored = await until('the second Notepad to restore', async () => (await winInfo(second))?.maximized === false, 4000).then(() => true, () => false);
@@ -2385,6 +2436,7 @@ async function main() {
       }
       const back = (o) => !green.restored || Math.abs(centreOf(o.buttons.close).x - centreOf(ov2.buttons.close).x) <= 6;
       const ov3 = await waitOverlay(second, 'traffic lights on the second Notepad', back, 6000);
+      await overlayOnTop(second, ov3.overlay, Date.now(), 4000);
       red = centreOf(ov3.buttons.close);
       await input.cmd(`click ${red.x} ${red.y}`);
       closed = await until('the second Notepad to close', async () => !(await trackedWindows()).some((w) => Number(w.hwnd) === second), 5000).then(() => true, () => false);
@@ -2574,9 +2626,26 @@ async function main() {
       notepad: rect,
     };
     if (!blurred) detail.note = 'Launchpad never showed its blurred desktop picture (.launchpad.has-bg), so it kept the translucent look';
+    // Notepad's page is near-white and colourless; the blurred desktop picture
+    // is coloured. A window that shows through (even darkened by a translucent
+    // backdrop) keeps its grey; a hidden one takes the picture's colour, like
+    // the area around it. Brightness alone cannot tell when the wallpaper next
+    // to the window is bright too (Windows CI: edge contrast 9 before).
+    const sat = (hex) => {
+      const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex || '');
+      if (!m) return null;
+      const v = [m[1], m[2], m[3]].map((x) => parseInt(x, 16));
+      const hi = Math.max(...v);
+      return hi ? (hi - Math.min(...v)) / hi : 0;
+    };
+    const satIn = sat(a.insideEdge.mean);
+    const satOut = sat(a.outsideEdge.mean);
+    detail.saturation = { withLaunchpad: { insideEdge: satIn, outsideEdge: satOut }, before: { insideEdge: sat(b.insideEdge.mean), outsideEdge: sat(b.outsideEdge.mean) } };
     const problems = [];
-    if (c0 < 40) problems.push(`Notepad does not stand out from what is around it before Launchpad opens (edge contrast ${c0}, at least 40 needed), so this cannot be judged`);
-    else if (c1 > limit) problems.push(`Notepad still shows through Launchpad: its edge contrast is ${c1} with Launchpad open, ${c0} before (at most ${limit})`);
+    if (b.insideEdge.nearWhite < 0.5) problems.push(`Notepad's white page is not where it should be before Launchpad opens (only ${Math.round(b.insideEdge.nearWhite * 100)}% near-white inside its edge), so this cannot be judged`);
+    if (a.insideEdge.nearWhite > 0.1) problems.push(`Notepad's white page still shows through Launchpad (${Math.round(a.insideEdge.nearWhite * 100)}% near-white inside its edge)`);
+    if (satIn !== null && satOut !== null && Math.abs(satIn - satOut) > 0.2) problems.push(`where Notepad was, Launchpad does not look like the blurred picture around it (colour saturation ${satIn.toFixed(2)} inside vs ${satOut.toFixed(2)} outside)`);
+    if (c0 >= 40 && c1 > limit) problems.push(`Notepad still shows through Launchpad: its edge contrast is ${c1} with Launchpad open, ${c0} before (at most ${limit})`);
     if (changed !== null && changed < 0.5) problems.push(`only ${Math.round(changed * 100)}% of Notepad's area changed when Launchpad opened (at least 50%)`);
     if (problems.length) throw new Error(`${problems.join('; ')}\n${JSON.stringify(detail)}`);
     return detail;
